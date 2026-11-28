@@ -4,6 +4,9 @@
 // curl. The test runs the section's bash block under /bin/sh with a stub
 // `docker` that behaves like `docker compose exec <service> <argv…>`, and
 // checks that each backend command uses a program the image is known to have.
+// Inside the "container" only the stubs are on PATH, so a program the test
+// doesn't know about fails instead of running on the host. When busybox is
+// installed, the wget stub also has busybox wget parse the doc's flags.
 const { spawnSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
@@ -35,17 +38,46 @@ function backendHealthcheck() {
 const BACKEND_PROGRAMS = new Set(["node", backendHealthcheck()[0]]);
 const HEALTH_URL = backendHealthcheck().find((a) => a.startsWith("http"));
 
+const BUSYBOX = ["/usr/bin/busybox", "/bin/busybox"].find((p) => fs.existsSync(p)) ?? "";
+
+// Only the stubs are on PATH in the "container"; the stubs themselves need
+// the host's tools.
 const RECORDER = `#!/bin/sh
+PATH=/usr/bin:/bin
 { echo "== $(basename "$0") \${STUB_SERVICE:-host}"; for a; do printf '%s\\n' "$a"; done; } >> "$STUB_LOG"
+`;
+
+// Records, then runs busybox wget with the doc's flags against a closed
+// port: a flag busybox doesn't know (a GNU-only one) prints its usage.
+const WGET_STUB = `${RECORDER}
+[ -n "$STUB_BUSYBOX" ] || exit 0
+for a; do shift; case $a in http://*) a=http://127.0.0.1:1/;; esac; set -- "$@" "$a"; done
+if "$STUB_BUSYBOX" wget "$@" 2>&1 | grep -q -e 'unrecognized option' -e 'invalid option' -e '^Usage:'; then
+  echo "busybox wget rejects: $*" >&2
+  exit 2
+fi
 `;
 const DOCKER_STUB = `#!/bin/sh
 { echo "== docker host"; for a; do printf '%s\\n' "$a"; done; } >> "$STUB_LOG"
 while [ $# -gt 0 ] && [ "$1" != exec ]; do shift; done
 [ $# -eq 0 ] && exit 0
-service=$2
-shift 2
-if [ "$1" = sh ] && command -v busybox > /dev/null; then shift; set -- busybox sh "$@"; fi
-exec env STUB_SERVICE="$service" DATABASE_URL="$STUB_DB_URL" "$@"
+shift
+# exec's own options, then the service.
+while :; do
+  case $1 in
+    --index|-u|--user|-w|--workdir|-e|--env) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+service=$1
+shift
+# The backup container's sh is busybox's.
+if [ "$1" = sh ]; then
+  shift
+  if [ -n "$STUB_BUSYBOX" ]; then set -- "$STUB_BUSYBOX" sh "$@"; else set -- /bin/sh "$@"; fi
+fi
+exec /usr/bin/env PATH="$STUB_BIN" STUB_SERVICE="$service" DATABASE_URL="$STUB_DB_URL" "$@"
 `;
 
 function runBlock(block) {
@@ -53,13 +85,21 @@ function runBlock(block) {
   try {
     const bin = path.join(dir, "bin");
     fs.mkdirSync(bin);
-    for (const name of ["wget", "curl", "psql", "node"]) {
+    for (const name of ["curl", "psql", "node"]) {
       fs.writeFileSync(path.join(bin, name), RECORDER, { mode: 0o755 });
     }
+    fs.writeFileSync(path.join(bin, "wget"), WGET_STUB, { mode: 0o755 });
     fs.writeFileSync(path.join(bin, "docker"), DOCKER_STUB, { mode: 0o755 });
     const log = path.join(dir, "log");
     fs.writeFileSync(log, "");
-    const env = { PATH: `${bin}:/usr/bin:/bin`, STUB_LOG: log, STUB_DB_URL: LIVE, DATABASE_URL: "postgresql://host/wrong" };
+    const env = {
+      PATH: `${bin}:/usr/bin:/bin`,
+      STUB_BIN: bin,
+      STUB_BUSYBOX: BUSYBOX,
+      STUB_LOG: log,
+      STUB_DB_URL: LIVE,
+      DATABASE_URL: "postgresql://host/wrong",
+    };
     const res = spawnSync("/bin/sh", ["-c", block], { env, encoding: "utf8" });
     const calls = fs.readFileSync(log, "utf8").split(/^== /m).filter(Boolean).map((chunk) => {
       const [head, ...args] = chunk.replace(/\n$/, "").split("\n");
@@ -93,6 +133,12 @@ describe("restore.md sanity check (#171)", () => {
     for (const c of docker) expect(c.args.slice(0, 5)).toEqual(["compose", ...COMPOSE_FILES]);
   });
 
+  // `exec backend` reaches only the first replica.
+  test("checks every backend replica's health", () => {
+    const ps = docker.map((c) => c.args.slice(5)).filter((a) => a[0] === "ps");
+    expect(ps).toEqual([["ps", "backend"]]);
+  });
+
   test("backend commands use only programs the backend image has", () => {
     const backend = inContainer.filter((c) => c.where === "backend");
     expect(backend.length).toBeGreaterThan(0);
@@ -104,7 +150,7 @@ describe("restore.md sanity check (#171)", () => {
     expect(wget).toHaveLength(1);
     expect(wget[0].args.at(-1)).toBe(HEALTH_URL);
     // -O- prints the body; --spider, as in the healthcheck, prints nothing.
-    expect(wget[0].args.join(" ")).toMatch(/-q?O-|-O -/);
+    expect(wget[0].args.join(" ")).toMatch(/-q?O ?-(\s|$)|--output-document=-/);
   });
 
   test("the candidate count runs psql in the backup container on its database", () => {
