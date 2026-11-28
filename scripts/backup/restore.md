@@ -33,8 +33,22 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backup \
   rm -rf /backups/restore
 ```
 
-Sanity check after restore: `curl -s localhost:3000/api/health` from a backend
-container, then spot-check `SELECT count(*) FROM candidates;` matches expectations.
+Sanity check after restore:
+
+```bash
+# The backend answers once its migrations have run: the container runs them
+# before starting the server. /api/health itself doesn't query the database.
+# The image has busybox wget, as its healthcheck uses, but no curl.
+# "Connection refused" means it hasn't started yet; repeat in a few seconds.
+# "is restarting" means its migrations fail: see
+# `docker compose -f docker-compose.yml -f docker-compose.prod.yml logs backend`.
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend \
+  wget -qO- http://localhost:3000/api/health
+
+# The candidate count should match what the dump held.
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backup \
+  sh -c 'psql "$DATABASE_URL" -c "SELECT count(*) FROM candidates"'
+```
 
 ## Restore drill
 
