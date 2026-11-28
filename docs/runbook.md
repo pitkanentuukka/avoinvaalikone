@@ -55,7 +55,10 @@ token, and a wrong token counts toward the admin rate limit). Errors: Sentry (ba
 ## Election-night checklist
 
 - [ ] `scripts/verify-edge-cache.sh` passes (CF-Cache-Status: HIT, also with a new query string)
-- [ ] Latest nightly dump exists in the backup bucket (`postgres/vaalikone-<yesterday>.dump`); take a fresh manual one: `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backup backup.sh`
+- [ ] Backups:
+  - [ ] Today's nightly dump is in the backup bucket: `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backup sh -c 'rclone lsf "upcloud:$BACKUP_BUCKET/postgres/" | grep -- "-$(date -u +%Y%m%d)-03"'` prints `vaalikone-<today>-03*.dump` (`<today>` is YYYYMMDD in UTC; the nightly runs at 03:00 UTC, and the rest is its start time, e.g. `030001`). Run it after 03:00 UTC (06:00 Finnish summer time): between midnight and 03:00 UTC today's hasn't been made yet
+  - [ ] If it prints nothing, or an rclone error, the nightly failed or never reached the bucket (a failed dump or upload, or `BACKUP_BUCKET` or `BACKUP_S3_*` unset): `docker compose -f docker-compose.yml -f docker-compose.prod.yml logs backup` says which
+  - [ ] Either way, take a fresh manual one: `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backup backup.sh`
 - [ ] Restore drill done in the weeks before the election (date: ____), not tonight ([scripts/backup/restore.md](../scripts/backup/restore.md#restore-drill))
 - [ ] Email goes out: backend logs show `SMTP-yhteys toimii`, and a re-sent candidate link arrives (not in spam)
 - [ ] Sentry receiving events (send a test event, check the project dashboard)
