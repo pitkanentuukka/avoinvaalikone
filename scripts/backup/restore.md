@@ -39,7 +39,8 @@ Sanity check after restore:
 # Every backend replica should show "Up … (healthy)" within about a minute
 # ("health: starting" until then; the healthcheck probes /api/health every
 # 30 s). "Restarting" means it is crash-looping, in its migrations or at
-# startup: see
+# startup; "(unhealthy)" means it is up but not answering, which Docker
+# doesn't restart. For either, see
 # `docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail 50 backend`.
 docker compose -f docker-compose.yml -f docker-compose.prod.yml ps backend
 
@@ -47,8 +48,8 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml ps backend
 # have run: the container runs them before starting the server. /api/health
 # itself doesn't query the database. The image has busybox wget, as its
 # healthcheck uses, but no curl. "Connection refused" means the server isn't
-# up yet (starting, waiting for another replica's migrations, or between
-# restarts): repeat in a few seconds, and check ps above.
+# up yet (starting, or waiting for another replica's migrations): repeat in a
+# few seconds. Docker's "is restarting" error means the crash loop above.
 docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend \
   wget -qO- http://localhost:3000/api/health
 

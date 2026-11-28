@@ -5,8 +5,8 @@
 // `docker` that behaves like `docker compose exec <service> <argv…>`, and
 // checks that each backend command uses a program the image is known to have.
 // Inside the "container" only the stubs are on PATH, so a program the test
-// doesn't know about fails instead of running on the host. When busybox is
-// installed, the wget stub also has busybox wget parse the doc's flags.
+// doesn't know about fails instead of running on the host. A separate test
+// has busybox wget parse the doc's flags; it is skipped without busybox.
 const { spawnSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
@@ -47,16 +47,6 @@ PATH=/usr/bin:/bin
 { echo "== $(basename "$0") \${STUB_SERVICE:-host}"; for a; do printf '%s\\n' "$a"; done; } >> "$STUB_LOG"
 `;
 
-// Records, then runs busybox wget with the doc's flags against a closed
-// port: a flag busybox doesn't know (a GNU-only one) prints its usage.
-const WGET_STUB = `${RECORDER}
-[ -n "$STUB_BUSYBOX" ] || exit 0
-for a; do shift; case $a in http://*) a=http://127.0.0.1:1/;; esac; set -- "$@" "$a"; done
-if "$STUB_BUSYBOX" wget "$@" 2>&1 | grep -q -e 'unrecognized option' -e 'invalid option' -e '^Usage:'; then
-  echo "busybox wget rejects: $*" >&2
-  exit 2
-fi
-`;
 const DOCKER_STUB = `#!/bin/sh
 { echo "== docker host"; for a; do printf '%s\\n' "$a"; done; } >> "$STUB_LOG"
 while [ $# -gt 0 ] && [ "$1" != exec ]; do shift; done
@@ -85,10 +75,9 @@ function runBlock(block) {
   try {
     const bin = path.join(dir, "bin");
     fs.mkdirSync(bin);
-    for (const name of ["curl", "psql", "node"]) {
+    for (const name of ["wget", "curl", "psql", "node"]) {
       fs.writeFileSync(path.join(bin, name), RECORDER, { mode: 0o755 });
     }
-    fs.writeFileSync(path.join(bin, "wget"), WGET_STUB, { mode: 0o755 });
     fs.writeFileSync(path.join(bin, "docker"), DOCKER_STUB, { mode: 0o755 });
     const log = path.join(dir, "log");
     fs.writeFileSync(log, "");
@@ -100,7 +89,7 @@ function runBlock(block) {
       STUB_DB_URL: LIVE,
       DATABASE_URL: "postgresql://host/wrong",
     };
-    const res = spawnSync("/bin/sh", ["-c", block], { env, encoding: "utf8" });
+    const res = spawnSync("/bin/sh", ["-c", block], { env, cwd: dir, encoding: "utf8" });
     const calls = fs.readFileSync(log, "utf8").split(/^== /m).filter(Boolean).map((chunk) => {
       const [head, ...args] = chunk.replace(/\n$/, "").split("\n");
       const [name, where] = head.split(" ");
@@ -151,6 +140,23 @@ describe("restore.md sanity check (#171)", () => {
     expect(wget[0].args.at(-1)).toBe(HEALTH_URL);
     // -O- prints the body; --spider, as in the healthcheck, prints nothing.
     expect(wget[0].args.join(" ")).toMatch(/-q?O ?-(\s|$)|--output-document=-/);
+  });
+
+  // The stub accepts any flags; busybox wget, the backend image's, must
+  // parse them. Every argument that isn't an option becomes a closed local
+  // port, and it runs in a scratch directory, so a broken doc can't make a
+  // real request or leave a file behind. An unknown flag prints the usage.
+  (BUSYBOX ? test : test.skip)("busybox wget accepts the health check's flags", () => {
+    const [wget] = inContainer.filter((c) => c.name === "wget");
+    const args = wget.args.map((a) => (a.startsWith("-") ? a : "http://127.0.0.1:1/"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "restore-sanity-wget-"));
+    try {
+      const res = spawnSync(BUSYBOX, ["wget", ...args], { cwd: dir, encoding: "utf8", timeout: 5000 });
+      expect(res.stderr).not.toMatch(/unrecognized option|invalid option|^Usage:/m);
+      expect(res.stderr).toMatch(/can't connect/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("the candidate count runs psql in the backup container on its database", () => {
