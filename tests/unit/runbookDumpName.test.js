@@ -43,12 +43,18 @@ const { hour, minute } = nightly();
 const name = (d) => `vaalikone-${stamp(d)}.dump`;
 const TONIGHT = name(at(0, hour, minute, 2));
 const NIGHTLIES = [at(2, hour, minute, 0), at(1, hour, minute, 1)].map(name);
-// A manual dump taken later the same day must not stand in for the nightly.
-const MANUAL = name(at(0, 15, 12, 44));
+// Manual dumps taken later the same day must not stand in for the nightly;
+// one of them shares the nightly's first hour digit.
+const MANUALS = [name(at(0, 4, 10, 5)), name(at(0, 15, 12, 44))];
 // Out of order, as a bucket listing may be.
-const LISTING = [NIGHTLIES[1], MANUAL, TONIGHT, NIGHTLIES[0]];
+const LISTING = [NIGHTLIES[1], MANUALS[1], TONIGHT, MANUALS[0], NIGHTLIES[0]];
 
-const REAL_DATE = ["/usr/bin/date", "/bin/date"].find((p) => fs.existsSync(p));
+// The host's date, found before the stub shadows it. The stub needs
+// `date -d @<seconds>` (GNU or busybox; BSD date lacks it).
+const REAL_DATE = (process.env.PATH ?? "").split(path.delimiter)
+  .map((d) => path.join(d, "date"))
+  .find((p) => fs.existsSync(p));
+if (!REAL_DATE) throw new Error("no date on PATH");
 
 const DOCKER_STUB = `#!/bin/sh
 while [ $# -gt 0 ] && [ "$1" != exec ]; do shift; done
@@ -108,9 +114,19 @@ describe("election-night checklist: the nightly dump (#173)", () => {
   });
 
   test("the command prints nothing when today's nightly is missing", () => {
-    const res = run(lister, [...NIGHTLIES, MANUAL]);
+    const res = run(lister, [...NIGHTLIES, ...MANUALS]);
     expect(res.stderr).toBe("");
     expect(res.stdout).toBe("");
+  });
+
+  // #173 review: the fresh manual dump is due every time, not only after a
+  // failed nightly.
+  test("the fresh manual dump is its own, unconditional step", () => {
+    const lines = read("docs/runbook.md").split("\n");
+    const manual = lines.filter((l) => l.includes("exec backup backup.sh") && /^\s*- \[ \]/.test(l));
+    expect(manual).toHaveLength(1);
+    expect(manual[0]).not.toMatch(/^\s*- \[ \] (If|When|Then)\b/);
+    expect(manual[0]).not.toBe(item);
   });
 
   // The name to expect, e.g. `vaalikone-<today>-03*.dump`: <today> (or
