@@ -19,8 +19,29 @@ const LTS_END_OF_LIFE = {
   24: "2028-04-30",
 };
 
+// Local development too (issue #203): without these, tests ran on whatever
+// Node a developer had installed (22 on at least one machine), and a
+// difference between majors showed up only in CI. `.nvmrc` is read by
+// nvm/fnm (and volta can be pointed at it); `engines` makes npm warn on any
+// other major.
+const ENGINE_FILES = ["package.json", "vaalikone-frontend/package.json"];
+const LOCKFILES = ["package-lock.json", "vaalikone-frontend/package-lock.json"];
+
 function nodeMajors() {
   const majors = [];
+  if (fs.existsSync(path.join(ROOT, ".nvmrc"))) {
+    const m = read(".nvmrc").trim().match(/^v?(\d+)$/);
+    majors.push({ where: ".nvmrc", major: m ? Number(m[1]) : NaN });
+  }
+  for (const file of [...ENGINE_FILES, ...LOCKFILES]) {
+    const json = JSON.parse(read(file));
+    const range = (file.endsWith("lock.json") ? json.packages?.[""]?.engines : json.engines)?.node;
+    if (range === undefined) continue;
+    // One major, written as npm reads it: ^24, 24.x or >=24 <25.
+    const m = String(range).match(/^(?:\^(\d+)(?:\.\d+){0,2}|(\d+)\.x|>=(\d+)(?:\.\d+){0,2} <(\d+))$/);
+    const major = m && (m[1] ?? m[2] ?? (Number(m[4]) === Number(m[3]) + 1 ? m[3] : undefined));
+    majors.push({ where: file, major: major === undefined || major === null ? NaN : Number(major) });
+  }
   for (const m of read(".github/workflows/ci-cd.yml").matchAll(/node-version:\s*["']?(\d+)/g)) {
     majors.push({ where: ".github/workflows/ci-cd.yml", major: Number(m[1]) });
   }
@@ -40,6 +61,15 @@ describe("Node.js runtime version", () => {
     expect(where).toContain(".github/workflows/ci-cd.yml");
     expect(where).toContain("Dockerfile");
     expect(where).toContain("vaalikone-frontend/Dockerfile");
+  });
+
+  test("local development pins it too: .nvmrc, and engines in both package.json files and their lockfiles", () => {
+    const where = majors.map((m) => m.where);
+    for (const file of [".nvmrc", ...ENGINE_FILES, ...LOCKFILES]) expect(where).toContain(file);
+  });
+
+  test("each pin names a single major", () => {
+    for (const { where, major } of majors) expect({ where, major: Number.isInteger(major) }).toEqual({ where, major: true });
   });
 
   // CI has to test the same runtime the images ship.
