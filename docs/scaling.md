@@ -38,8 +38,13 @@ across 3 Node processes.
 Express emits weak ETags on `res.json` by default, so browser 304 revalidation
 works automatically.
 
-Staleness window: up to ~5 min (s-maxage) + stale-while-revalidate. Manual
-escape hatch: Cloudflare dashboard → Caching → Purge by URL.
+Staleness window: about 6 min for a fresh fetch under steady traffic (60 s
+micro-cache, then 300 s `s-maxage` at the edge; browsers count Cloudflare's
+`Age`, so their `max-age` doesn't add). With stale-while-revalidate a browser
+can show its old copy once up to about 12 min after the change, and the edge
+up to about 16 min on a quiet path. Manual escape hatch: wait a minute after the change
+(the micro-cache), then Cloudflare dashboard → Caching → Purge by URL; a purge
+within that minute lets the edge re-cache the old copy for another 5 min.
 
 ### In-process micro-cache
 
@@ -409,7 +414,7 @@ for the test.
 
 | Situation | Action |
 |-----------|--------|
-| Admin approves/hides a question set and it needs to be visible immediately | Cloudflare dashboard → Caching → Purge by URL → `https://avoinvaalikone.fi/api/question-sets` |
+| Admin approves/hides a question set and it needs to be visible immediately | Wait a minute (the backend's micro-cache), then Cloudflare dashboard → Caching → Purge by URL → `https://avoinvaalikone.fi/api/question-sets` |
 | Voters behind one carrier IP getting 429 | Raise `RATE_LIMIT_MATCH_MAX` in `.env` (and `RATE_LIMIT_CANDIDATE_READ_MAX` with it, about 4×: a 429 on opening a candidate fails silently in the UI), then `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d backend`. Keep both `-f` files (without the prod overlay this recreates a single backend with `TRUST_PROXY_HOPS=1`, which puts every voter in one rate-limit bucket, and publishes port 3000 past Caddy and Cloudflare), and don't use `restart`, which keeps the old environment. All replicas are recreated at once, so expect a few seconds of 502s (the match request retries once) |
 | Many 429s on public reads behind one IP | On candidate pages (`/api/candidates/<id>`): a client walking ids, or a crowd on a cold cache; for a crowd, raise `RATE_LIMIT_CANDIDATE_READ_MAX`. On the lists (`/api/candidates`, `/api/question-sets`), only failed reads count, so it's the database failing reads; check for 500s. Raise either the same way as `RATE_LIMIT_MATCH_MAX` above |
 | DB pool exhaustion (`waiting > 0`) | Raise `PG_POOL_MAX` in `.env` (keep `replicas × PG_POOL_MAX` under 100), then `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d backend` |
