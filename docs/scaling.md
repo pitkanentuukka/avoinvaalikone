@@ -38,10 +38,11 @@ across 3 Node processes.
 Express emits weak ETags on `res.json` by default, so browser 304 revalidation
 works automatically.
 
-Staleness window: about 6 min under steady traffic (60 s micro-cache, then
-300 s `s-maxage` at the edge; browsers count Cloudflare's `Age`, so their
-`max-age` doesn't add), up to about 16 min on a quiet path with
-stale-while-revalidate. Manual escape hatch: wait a minute after the change
+Staleness window: about 6 min for a fresh fetch under steady traffic (60 s
+micro-cache, then 300 s `s-maxage` at the edge; browsers count Cloudflare's
+`Age`, so their `max-age` doesn't add). With stale-while-revalidate a browser
+can show its old copy once up to about 12 min after the change, and the edge
+up to about 16 min on a quiet path. Manual escape hatch: wait a minute after the change
 (the micro-cache), then Cloudflare dashboard → Caching → Purge by URL; a purge
 within that minute lets the edge re-cache the old copy for another 5 min.
 
