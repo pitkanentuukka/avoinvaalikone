@@ -102,10 +102,16 @@ one Cache Rule for the zone:
 Cloudflare Cache Rule", is the full setup;
 `scripts/verify-edge-cache.sh` checks it.
 
-The backend sends `Cache-Control: public, s-maxage=300` on the public GET
-endpoints and `Cache-Control: no-store` on party-token and admin routes, so
-only the intended responses are cached. POST requests are never cached by
-Cloudflare.
+The backend sends
+`Cache-Control: public, max-age=60, s-maxage=300, stale-while-revalidate=600`
+on the public GET endpoints and `Cache-Control: no-store` on party-token and
+admin routes, so only the intended responses are cached. POST requests are
+never cached by Cloudflare.
 
-Staleness window is ≤5 minutes. If an admin change must be visible immediately,
-purge manually: Cloudflare dashboard → Caching → Purge by URL.
+Under steady traffic a change reaches voters within about 7 minutes: up to
+60 s in the backend's micro-cache, 300 s at the edge (`s-maxage`) and 60 s in
+the browser (`max-age`). Once the edge entry has expired, a request in the
+next 10 minutes (`stale-while-revalidate`) still gets the old copy
+(`cf-cache-status: UPDATING`) while Cloudflare refreshes it, so on a quiet
+path one visitor can see a copy up to about 17 minutes old. If an admin change
+must be visible immediately, purge manually: Cloudflare dashboard → Caching → Purge by URL.
