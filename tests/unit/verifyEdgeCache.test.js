@@ -8,7 +8,8 @@
 // curl is a stub that plays Cloudflare's edge cache: a request is a HIT when
 // its cache key was seen before, else a MISS that stores the key. STUB_CF_KEY
 // picks the cache key: "url" (Cloudflare's default, query string included) or
-// "path" (query string ignored). STUB_PROBE makes the query-string probe
+// "path" (query string ignored). STUB_CACHED is what a request for a seen key
+// answers (default HIT; a stale status plays an entry that just expired). STUB_PROBE makes the query-string probe
 // answer a fixed CF-Cache-Status, or one of the shapes below. STUB_STYLE=http1
 // answers like an HTTP/1.1 server: capitalised header name, lowercase value.
 // STUB_HANG=all plays a connection that never answers (a stuck TLS handshake,
@@ -93,7 +94,7 @@ case "$mode" in
   error503) printf 'HTTP/2 503\\r\\ncf-cache-status: DYNAMIC\\r\\n\\r\\n'; exit 0 ;;
   *) key=$url ;;
 esac
-if grep -qxF "$key" "$STUB_DIR/cache" 2>/dev/null; then reply HIT; fi
+if grep -qxF "$key" "$STUB_DIR/cache" 2>/dev/null; then reply "\${STUB_CACHED:-HIT}"; fi
 echo "$key" >> "$STUB_DIR/cache"
 reply MISS
 `;
@@ -201,6 +202,25 @@ test.each(["UPDATING", "EXPIRED", "REVALIDATED", "STALE"])(
     expect(res.status).toBe(0);
   }
 );
+
+// Issue #177: the entry can also expire between the first and the second
+// request (about 2 s in every 300); a stale entry there still proves the
+// Cache Rule covers the path.
+test.each(["UPDATING", "EXPIRED", "REVALIDATED", "STALE"])(
+  "a second request that finds the entry %s also passes",
+  (status) => {
+    const res = run("path", "", "", "", { STUB_CACHED: status });
+    expect(res.stderr).toBe("");
+    expect(res.stdout).toContain(`CF-Cache-Status for ${URL}: first=MISS second=${status}\n`);
+    expect(res.status).toBe(0);
+  }
+);
+
+test.each(["MISS", "BYPASS"])("a second request answering %s still fails", (status) => {
+  const res = run("path", "", "", "", { STUB_CACHED: status });
+  expect(res.status).toBe(1);
+  expect(res.stderr).toMatch(new RegExp(`expected HIT on the second request to .*, got ${status}`));
+});
 
 test("passes with HTTP/1.1-style headers", () => {
   const res = run("path", "", "http1");
