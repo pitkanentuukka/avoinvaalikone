@@ -110,7 +110,7 @@ function Spinner({ size = 20 }) {
 function LoadingState({ text }) {
   const { t } = useTranslation();
   return (
-    <div style={{ padding: "60px 24px", textAlign: "center" }}>
+    <div role="status" style={{ padding: "60px 24px", textAlign: "center" }}>
       <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
       <Spinner size={28} />
       <div style={{ marginTop: "12px", color: palette.textMuted, fontSize: "14px" }}>{text || t.loading}</div>
@@ -126,7 +126,7 @@ function ErrorBanner({ message, onRetry, scrollIntoView = false }) {
     if (scrollIntoView) ref.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
   }, [message, scrollIntoView]);
   return (
-    <div ref={ref} style={{
+    <div ref={ref} role="alert" style={{
       padding: "14px 20px", borderRadius: "8px", background: palette.dangerLight,
       border: `1px solid #E8C0BA`, color: palette.danger, fontSize: "14px",
       display: "flex", justifyContent: "space-between", alignItems: "center",
@@ -142,6 +142,19 @@ function ErrorBanner({ message, onRetry, scrollIntoView = false }) {
       )}
     </div>
   );
+}
+
+// The heading of a step that replaces the previous one (#186): it takes focus
+// when it appears, so a screen reader reads the new step instead of staying
+// on a button that has just been removed. tabIndex -1 lets it take focus
+// without adding it to the tab order; a heading isn't a control, so no ring.
+function StepHeading({ as = "h2", style, children }) {
+  const Tag = as;
+  const ref = useRef(null);
+  useEffect(() => {
+    ref.current?.focus();
+  }, []);
+  return <Tag ref={ref} tabIndex={-1} style={{ outline: "none", ...style }}>{children}</Tag>;
 }
 
 function Badge({ children, color = "default" }) {
@@ -2154,7 +2167,7 @@ function VoterView() {
   if (step === "match-failed") {
     return (
       <div style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
-        <h2 style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterMatchFailedTitle}</h2>
+        <StepHeading style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterMatchFailedTitle}</StepHeading>
         <p style={{ color: palette.textMuted, lineHeight: 1.7, marginBottom: "20px" }}>{t.voterMatchFailedDesc}</p>
         {error && <ErrorBanner message={error} />}
         <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
@@ -2169,7 +2182,7 @@ function VoterView() {
   if (step === "consent") {
     return (
       <div style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
-        <h2 style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterConsentTitle}</h2>
+        <StepHeading style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterConsentTitle}</StepHeading>
         <p style={{ color: palette.textMuted, lineHeight: 1.7, marginBottom: "16px" }}>
           {t.voterConsentDesc}
         </p>
@@ -2214,7 +2227,7 @@ function VoterView() {
     const allAnswered = activeQuestions.length > 0 && activeQuestions.every((q) => voterAnswers[q.id] !== undefined);
     return (
       <div style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
-        <h2 style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterSelectTitle}</h2>
+        <StepHeading style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterSelectTitle}</StepHeading>
         <p style={{ color: palette.textMuted, marginBottom: "16px" }}>{t.voterSelectDesc}</p>
         <MarkdownGuide content={voterGuideContent} label="Ohje vaalikoneen käyttöön" />
         {hasSaved && (
@@ -2292,7 +2305,7 @@ function VoterView() {
           <ProgressBar value={progress} />
         </div>
         <Card style={{ textAlign: "center", padding: "40px 32px" }}>
-          <div style={{ fontSize: "19px", fontWeight: 700, lineHeight: 1.5, marginBottom: "32px", maxWidth: 480, margin: "0 auto 32px" }}>"{q.statement}"</div>
+          <StepHeading as="p" key={q.id} style={{ fontSize: "19px", fontWeight: 700, lineHeight: 1.5, marginBottom: "32px", maxWidth: 480, margin: "0 auto 32px" }}>"{q.statement}"</StepHeading>
           <div style={{ display: "flex", flexDirection: "column", gap: "8px", maxWidth: 320, margin: "0 auto" }}>
             {labels.map((label, i) => (
               <button key={i} aria-pressed={voterAnswers[q.id] === i} onClick={() => answerQuestion(i)} style={{
@@ -2331,7 +2344,7 @@ function VoterView() {
   if (step === "weight") {
     return (
       <div style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
-        <h2 style={{ fontSize: "24px", fontWeight: 800, marginBottom: "8px" }}>{t.voterWeightTitle}</h2>
+        <StepHeading style={{ fontSize: "24px", fontWeight: 800, marginBottom: "8px" }}>{t.voterWeightTitle}</StepHeading>
         <p style={{ color: palette.textMuted, marginBottom: "28px", fontSize: "14px" }}>{t.voterWeightDesc}</p>
         {activeQuestions.map((q, i) => (
           <Card key={q.id} style={{ marginBottom: "10px", padding: "16px 20px" }}>
@@ -2370,7 +2383,7 @@ function VoterView() {
   // Results
   return (
     <div style={{ maxWidth: 740, margin: "0 auto", padding: "40px 24px" }}>
-      <h2 style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterResultsTitle}</h2>
+      <StepHeading style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterResultsTitle}</StepHeading>
       <p style={{ color: palette.textMuted, marginBottom: "28px" }}>{t.voterResultsDesc}</p>
       {results.length === 0 && <p style={{ color: palette.textLight }}>{t.voterNoCandidates}</p>}
       {results.map((c) => {
@@ -2564,4 +2577,4 @@ export default function App() {
 }
 
 // Rendered on their own by the unit tests (tests/unit/formLabels.test.js).
-export { Header, HomeView, AdminView, NgoView, ProfileFields, CopyField, AnswerCard, ConstituencyFilter };
+export { Header, HomeView, AdminView, NgoView, ProfileFields, CopyField, AnswerCard, ConstituencyFilter, ErrorBanner, LoadingState, StepHeading };
