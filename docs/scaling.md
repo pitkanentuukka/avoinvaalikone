@@ -48,8 +48,9 @@ three public GET endpoints (production-only). Insurance against Cloudflare cache
 misses, purges, or a misconfigured edge rule. Returns `X-Micro-Cache: HIT` on
 hits. Concurrent misses for one resource are coalesced (#181): the first runs
 the database read and the others wait for its body (`X-Micro-Cache:
-COALESCED`); if it has none to share (an error or a 404), each runs its own. No cross-replica invalidation needed; 60 s sits within the accepted edge
-staleness window. Entries are keyed by route and lowercased UUID param, not the
+COALESCED`); if it has none to share (an error or a 404), or hasn't answered
+within 30 s, each runs its own. No cross-replica invalidation needed; 60 s
+sits within the accepted edge staleness window. Entries are keyed by route and lowercased UUID param, not the
 raw URL, so query strings and path spelling variants can't multiply copies;
 retained bodies are capped at 5,000 entries (room for every candidate page)
 and 32 MiB per replica (pages with long answer explanations may not all fit),

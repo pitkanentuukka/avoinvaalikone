@@ -17,7 +17,8 @@ const redisStore = require("./rateLimitStore");
 //   its successful reads to one per replica per minute, and a CGNAT crowd on
 //   a cold edge must never be throttled out of the quiz. (Successes count
 //   while in flight; concurrent misses for one key are coalesced in the
-//   micro-cache, so only the first of them reaches the limiter, #181.)
+//   micro-cache, so only the first of them reaches the limiter when it
+//   succeeds; when it fails, each waiting request goes through it, #181.)
 //
 // Neither sends rate-limit headers: publicCache() has already marked these
 // responses public, so Cloudflare would replay one client's counter to every

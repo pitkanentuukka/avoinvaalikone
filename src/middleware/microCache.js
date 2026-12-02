@@ -18,6 +18,11 @@ const MAX_ENTRIES = 5000;
 // (up to 500 characters each) on every question all of them may not fit; the
 // budget then decides, and LRU keeps the ones being read.
 const MAX_BYTES = 32 * 1024 * 1024;
+// A request waiting on another's miss gives up after this and runs the
+// handler itself, so a first miss that never answers can't hold its key's
+// requests for longer than the database's own timeouts would (the query
+// timeout defaults to 15 s, PG_QUERY_TIMEOUT_MS).
+const MAX_WAIT_MS = 30_000;
 
 // One key per resource, not per URL: the cached endpoints ignore the query
 // string, so it is left out, and the key is built from the route as declared
@@ -35,7 +40,7 @@ function cacheKey(req) {
   return JSON.stringify([req.baseUrl.toLowerCase(), req.route.path, params]);
 }
 
-function createMicroCache({ maxEntries = MAX_ENTRIES, maxBytes = MAX_BYTES } = {}) {
+function createMicroCache({ maxEntries = MAX_ENTRIES, maxBytes = MAX_BYTES, maxWaitMs = MAX_WAIT_MS } = {}) {
   // Bodies are kept as Buffers of their own so the counted size is what is
   // held: a JS string holding any non-Latin-1 character (an en dash or emoji
   // in one bio) takes two bytes per character, double its UTF-8 length, and
@@ -59,10 +64,11 @@ function createMicroCache({ maxEntries = MAX_ENTRIES, maxBytes = MAX_BYTES } = {
     totalBytes -= entry.body.length;
   }
 
+  // Stores the body and returns its Buffer, or null when it isn't kept.
   function put(key, json, ttlMs) {
     remove(key); // re-inserting moves the key to the newest position
     const bytes = Buffer.byteLength(json);
-    if (bytes > maxBytes) return;
+    if (bytes > maxBytes) return null;
     const body = Buffer.allocUnsafeSlow(bytes);
     body.write(json);
     const now = Date.now();
@@ -76,10 +82,11 @@ function createMicroCache({ maxEntries = MAX_ENTRIES, maxBytes = MAX_BYTES } = {
     while (store.size > 0 && (store.size >= maxEntries || totalBytes + bytes > maxBytes)) {
       remove(store.keys().next().value);
     }
-    if (store.size >= maxEntries) return;
+    if (store.size >= maxEntries) return null;
     store.set(key, { body, expires: now + ttlMs });
     totalBytes += bytes;
     nextExpiry = Math.min(nextExpiry, now + ttlMs);
+    return body;
   }
 
   const microCache = (ttlMs = DEFAULT_TTL_MS) => (req, res, next) => {
@@ -110,10 +117,23 @@ function createMicroCache({ maxEntries = MAX_ENTRIES, maxBytes = MAX_BYTES } = {
     // multi-MB body at once.
     const pending = inFlight.get(key);
     if (pending) {
-      return pending.then((body) => {
+      let timer;
+      const gaveUp = new Promise((resolve) => {
+        timer = setTimeout(() => {
+          // The first miss is stuck: the next request for the key leads anew.
+          if (inFlight.get(key) === pending) inFlight.delete(key);
+          resolve(null);
+        }, maxWaitMs);
+        timer.unref?.();
+      });
+      return Promise.race([pending, gaveUp]).then((body) => {
+        clearTimeout(timer);
+        // One Buffer shared by every waiting request, as a hit shares the
+        // stored one: res.send would copy a long string for each of them.
         if (body !== null) return res.set("X-Micro-Cache", "COALESCED").type("json").send(body);
         // The first miss had nothing to share (an error, a 404, a body not
-        // sent with res.json): each waiting request runs the handler itself.
+        // sent with res.json), or never answered: each waiting request runs
+        // the handler itself.
         // Not one after another, which under a database outage would queue
         // every request behind the previous one's timeout.
         cacheOnSuccess(res, key, ttlMs);
@@ -128,7 +148,8 @@ function createMicroCache({ maxEntries = MAX_ENTRIES, maxBytes = MAX_BYTES } = {
       if (!settle) return;
       const resolve = settle;
       settle = null;
-      inFlight.delete(key);
+      // Unless a waiter gave up on this miss and another took the key over.
+      if (inFlight.get(key) === promise) inFlight.delete(key);
       resolve(body);
     };
     cacheOnSuccess(res, key, ttlMs, done);
@@ -144,14 +165,19 @@ function createMicroCache({ maxEntries = MAX_ENTRIES, maxBytes = MAX_BYTES } = {
     next();
   };
 
-  // A 200 JSON body is stored, and handed to onBody (the requests waiting on
-  // this miss); anything else hands them null.
-  function cacheOnSuccess(res, key, ttlMs, onBody = () => {}) {
+  // A 200 JSON body is stored, and handed as a Buffer to onBody (the
+  // requests waiting on this miss); anything else hands them null.
+  function cacheOnSuccess(res, key, ttlMs, onBody) {
     const json = res.json.bind(res);
     res.json = (data) => {
       const text = res.statusCode === 200 ? JSON.stringify(data) : undefined;
-      if (typeof text === "string") put(key, text, ttlMs);
-      onBody(typeof text === "string" ? text : null);
+      if (typeof text !== "string") {
+        onBody?.(null);
+      } else {
+        const stored = put(key, text, ttlMs);
+        // A body too large to keep is still shared, converted once.
+        onBody?.(stored ?? Buffer.from(text));
+      }
       return json(data);
     };
   }
