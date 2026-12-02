@@ -46,7 +46,9 @@ escape hatch: Cloudflare dashboard → Caching → Purge by URL.
 `src/middleware/microCache.js` — 60-second per-replica in-memory cache for the
 three public GET endpoints (production-only). Insurance against Cloudflare cache
 misses, purges, or a misconfigured edge rule. Returns `X-Micro-Cache: HIT` on
-hits. No cross-replica invalidation needed; 60 s sits within the accepted edge
+hits. Concurrent misses for one resource are coalesced (#181): the first runs
+the database read and the others wait for its body (`X-Micro-Cache:
+COALESCED`); if it has none to share (an error or a 404), each runs its own. No cross-replica invalidation needed; 60 s sits within the accepted edge
 staleness window. Entries are keyed by route and lowercased UUID param, not the
 raw URL, so query strings and path spelling variants can't multiply copies;
 retained bodies are capped at 5,000 entries (room for every candidate page)

@@ -48,6 +48,9 @@ function createMicroCache({ maxEntries = MAX_ENTRIES, maxBytes = MAX_BYTES } = {
   // LRU order the Map isn't in expiry order, so a sweep scans every entry.
   // Removing an entry can leave it too early, which only costs a sweep.
   let nextExpiry = Infinity;
+  // key -> Promise of the first concurrent miss's JSON body (null when it had
+  // none to share); removed as soon as that miss's response is sent.
+  const inFlight = new Map();
 
   function remove(key) {
     const entry = store.get(key);
@@ -101,15 +104,60 @@ function createMicroCache({ maxEntries = MAX_ENTRIES, maxBytes = MAX_BYTES } = {
       remove(key);
     }
 
-    const json = res.json.bind(res);
-    res.json = (data) => {
-      if (res.statusCode === 200) put(key, JSON.stringify(data), ttlMs);
-      return json(data);
+    // Concurrent misses for one key wait for the first (#181): after a deploy
+    // or a Cloudflare purge at peak, hundreds of requests for the candidate
+    // list would otherwise each run its database read and serialise its
+    // multi-MB body at once.
+    const pending = inFlight.get(key);
+    if (pending) {
+      return pending.then((body) => {
+        if (body !== null) return res.set("X-Micro-Cache", "COALESCED").type("json").send(body);
+        // The first miss had nothing to share (an error, a 404, a body not
+        // sent with res.json): each waiting request runs the handler itself.
+        // Not one after another, which under a database outage would queue
+        // every request behind the previous one's timeout.
+        cacheOnSuccess(res, key, ttlMs);
+        next();
+      });
+    }
+
+    let settle;
+    const promise = new Promise((resolve) => (settle = resolve));
+    inFlight.set(key, promise);
+    const done = (body) => {
+      if (!settle) return;
+      const resolve = settle;
+      settle = null;
+      inFlight.delete(key);
+      resolve(body);
+    };
+    cacheOnSuccess(res, key, ttlMs, done);
+    // Every response ends here, whatever sends it (an error handler, a
+    // response not sent with res.json, one sent after the client left), so
+    // the waiting requests are always released; res.json's success has
+    // settled it with the body by then.
+    const end = res.end;
+    res.end = function (...args) {
+      done(null);
+      return end.apply(this, args);
     };
     next();
   };
 
+  // A 200 JSON body is stored, and handed to onBody (the requests waiting on
+  // this miss); anything else hands them null.
+  function cacheOnSuccess(res, key, ttlMs, onBody = () => {}) {
+    const json = res.json.bind(res);
+    res.json = (data) => {
+      const text = res.statusCode === 200 ? JSON.stringify(data) : undefined;
+      if (typeof text === "string") put(key, text, ttlMs);
+      onBody(typeof text === "string" ? text : null);
+      return json(data);
+    };
+  }
+
   microCache.stats = () => ({ entries: store.size, bytes: totalBytes });
+  microCache.inFlight = () => inFlight.size;
   return microCache;
 }
 

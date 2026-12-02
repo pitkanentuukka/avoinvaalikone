@@ -322,6 +322,8 @@ test("concurrent misses for one key run the handler once", async () => {
     expect(res.headers.etag).toBe(responses[0].headers.etag);
   }
   expect(microCache.stats()).toEqual({ entries: 1, bytes: Buffer.byteLength(JSON.stringify(body)) });
+  expect(responses.filter((r) => r.headers["x-micro-cache"] === "COALESCED")).toHaveLength(19);
+  expect(microCache.inFlight()).toBe(0);
 });
 
 test("a waiting HEAD request gets the headers without a body", async () => {
@@ -368,6 +370,45 @@ test.each([
   expect(calls.n).toBeGreaterThan(1);
   // Only the first request gets the first handler's answer.
   expect(responses.filter((r) => r.status === 200 && r.body.ok).length).toBe(responses.length - 1);
+  expect(microCache.inFlight()).toBe(0);
+});
+
+test("the waiting requests run the handler side by side, not one after another", async () => {
+  const microCache = createMicroCache();
+  const { app, calls } = slowApp(microCache, (req, res, next) => next(new Error("timeout")), { maxDelay: 100 });
+
+  const started = Date.now();
+  const responses = await concurrently(6, () => request(app).get("/api/candidates"));
+  for (const res of responses) expect(res.status).toBe(500);
+  expect(calls.n).toBe(6);
+  // The first miss, then the five waiting ones at once: about 200 ms, where
+  // one after another would take 600.
+  expect(Date.now() - started).toBeLessThan(450);
+  expect(microCache.inFlight()).toBe(0);
+});
+
+test("a first miss whose client went away still releases the waiting requests", async () => {
+  const microCache = createMicroCache();
+  const { app, calls } = slowApp(microCache, (req, res) => res.json({ a: 1 }), { maxDelay: 60 });
+
+  const server = app.listen(0);
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/api/candidates`;
+    const aborted = new AbortController();
+    const first = fetch(url, { signal: aborted.signal }).catch(() => null);
+    await new Promise((r) => setTimeout(r, 15));
+    const waiting = fetch(url);
+    await new Promise((r) => setTimeout(r, 5));
+    aborted.abort();
+    const res = await waiting;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ a: 1 });
+    await first;
+    expect(calls.n).toBe(1);
+    expect(microCache.inFlight()).toBe(0);
+  } finally {
+    server.close();
+  }
 });
 
 test("a miss after the first one finished is a plain hit", async () => {

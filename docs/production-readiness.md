@@ -84,7 +84,8 @@ introduces.
 - `src/middleware/microCache.js` caches successful GET bodies in-process for 60s
   (keyed by route and lowercased UUID param, ignoring the query string; capped
   at 5,000 entries and 32 MiB of bodies, least recently used evicted first;
-  expired entries dropped on lookup and on the next store after they expire).
+  expired entries dropped on lookup and on the next store after they expire;
+  concurrent misses for one key wait for the first one's body, #181).
   It is insurance for edge cache misses/purges and is
   **production-only** — in dev/test a 60s stale window would hide a writer's
   own changes. 60s per replica sits inside the 300s edge TTL, so
