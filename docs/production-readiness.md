@@ -172,7 +172,10 @@ introduces.
   `vaalikone-frontend/src/main.jsx`) — inert unless `SENTRY_DSN` /
   `VITE_SENTRY_DSN` is set. Errors only (`tracesSampleRate: 0`) to stay within
   free-tier quota. The backend registers `Sentry.setupExpressErrorHandler`
-  before the JSON error handler.
+  before the JSON error handler. A Redis or rate-limit store outage never
+  reaches that handler (the limiters fail open), so its outage log
+  (`src/outageLog.js`) sends the line announcing each outage to Sentry as a
+  warning, one issue per dependency (#184).
 - **Slow-query & pool logging** (`src/db/pool.js`) — logs any query over 500 ms
   and warns every 30s when the pool has waiting requests (the early signal to
   raise `PG_POOL_MAX` or replica count).

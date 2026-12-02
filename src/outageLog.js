@@ -18,7 +18,26 @@
 // failure is a known one. A line still held when the process exits (a
 // recovery within a minute of the last line, during a rolling deploy) is
 // dropped; the next process starts fresh.
+//
+// The line that announces an outage also goes to Sentry (issue #184): the
+// failures never reach the Express error handler (the rate limiters fail
+// open), so nothing else would tell anyone that limiting is off. That is the
+// "failing:" line, or for an outage that began within an interval of the last
+// line, the "failing again:" summary or "failed again and recovered" line
+// that first reports it: once per outage, so at most once per interval.
 const DEFAULT_INTERVAL_MS = 60_000;
+
+// A warning in Sentry, grouped as one issue per dependency whatever the
+// message says. Required lazily (src/index.js has loaded it first) and never
+// allowed to throw into the request that saw the failure. A no-op without
+// SENTRY_DSN.
+const sentryAlert = (name) => (line) => {
+  try {
+    require("./instrument").captureMessage(line, { level: "warning", fingerprint: ["outage", name] });
+  } catch {
+    // Reporting the outage must not add a failure of its own.
+  }
+};
 
 function createOutageLog(
   name,
@@ -29,6 +48,8 @@ function createOutageLog(
     // Looked up per line, not captured here, so anything that replaces
     // console.error later (a test spy) sees the lines.
     log = (line) => console.error(line),
+    // Called with the line that announces each outage.
+    alert = sentryAlert(name),
     // unref'd: a held recovery line must not keep the process alive.
     schedule = (fn, ms) => setTimeout(fn, ms).unref(),
     cancel = (timer) => clearTimeout(timer),
@@ -51,6 +72,13 @@ function createOutageLog(
     lastLine = t;
     unreported = 0;
   };
+  // A line that is the first report of the current outage.
+  const announce = (t, line) => {
+    emit(t, line);
+    alert(line);
+  };
+  // The recovery line, an alert too if the outage was never announced.
+  const emitRecovery = (t) => (announced ? emit : announce)(t, recoveredLine());
   // An outage that started and ended within a minute of the last line never
   // had a line of its own: say so, with its error.
   const recoveredLine = () =>
@@ -70,7 +98,7 @@ function createOutageLog(
     // after a callback that logged): wait out the rest of the interval.
     if (!due(t)) return arm(t);
     heldRecovery = false;
-    emit(t, recoveredLine());
+    emitRecovery(t);
     announced = true;
   }
 
@@ -81,7 +109,7 @@ function createOutageLog(
       if (!failing && !heldRecovery) {
         failing = true;
         announced = due(t);
-        if (announced) emit(t, `${name} failing: ${message}`);
+        if (announced) announce(t, `${name} failing: ${message}`);
         else unreported++; // right after the last line: announced later
         return;
       }
@@ -93,8 +121,8 @@ function createOutageLog(
       if (due(t)) {
         const seconds = Math.round((t - lastLine) / 1000);
         const what = announced ? `still failing: ${plural(unreported)}` : `failing again: ${failures(unreported)}`;
+        (announced ? emit : announce)(t, `${name} ${what} in the last ${seconds} s (latest: ${message})`);
         announced = true;
-        emit(t, `${name} ${what} in the last ${seconds} s (latest: ${message})`);
       }
     },
 
@@ -105,7 +133,7 @@ function createOutageLog(
       const t = now();
       if (due(t)) {
         heldRecovery = false;
-        emit(t, recoveredLine());
+        emitRecovery(t);
         announced = true;
         return;
       }
