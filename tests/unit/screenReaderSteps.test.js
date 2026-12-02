@@ -20,8 +20,11 @@ beforeAll(async () => {
 const render = (element) => ui.renderToStaticMarkup(element);
 const SOURCE = fs.readFileSync(path.join(__dirname, "../../vaalikone-frontend/src/App.jsx"), "utf8");
 
-test("an error banner is an alert", () => {
-  expect(render(h(ui.ErrorBanner, { message: "Verkkovirhe" }))).toMatch(/^<div[^>]*\srole="alert"/);
+test("an error banner's message is an alert, its retry button outside it", () => {
+  const html = render(h(ui.ErrorBanner, { message: "Verkkovirhe", onRetry: () => {} }));
+  expect(html).toMatch(/<span role="alert">Verkkovirhe<\/span>/);
+  expect(html.match(/role="alert"/g)).toHaveLength(1);
+  expect(html).toMatch(/<\/span><button/);
 });
 
 test("the loading state is a status", () => {
@@ -56,9 +59,27 @@ describe("every voter step announces itself", () => {
     expect(Object.keys(steps)).toEqual(expect.arrayContaining(["match-failed", "consent", "select", "answer", "weight", "results"]));
   });
 
-  test.each(["match-failed", "consent", "select", "weight", "results"])("%s: its heading is a StepHeading", (step) => {
-    expect(steps[step]).toMatch(/<StepHeading\b/);
-    expect(steps[step]).not.toMatch(/<h2\b/);
+  // Every step but the answer step (below), so a new one can't slip past.
+  const headed = () => Object.keys(steps).filter((step) => step !== "answer");
+
+  test("every step with a heading uses StepHeading", () => {
+    for (const step of headed()) {
+      expect({ step, heading: /<StepHeading\b/.test(steps[step]) }).toEqual({ step, heading: true });
+      expect({ step, h2: /<h2\b/.test(steps[step]) }).toEqual({ step, h2: false });
+    }
+  });
+
+  // Review round 1: StepHeading focuses when it mounts, and steps sharing a
+  // root layout (a div, then the heading) were reconciled into one another,
+  // so the heading was reused and focus stayed on <body> (consent → select,
+  // back to weighting, start over, continue to results). Each step's root
+  // carries a key of its own, so every step mounts afresh.
+  test("each step's root element has a key of its own", () => {
+    const keys = Object.entries(steps).map(([step, jsx]) => {
+      const root = jsx.slice(jsx.indexOf("return (")).match(/return \(\s*<(\w+)([^>]*)>/);
+      return [step, root?.[2].match(/\bkey="([\w-]+)"/)?.[1]];
+    });
+    for (const [step, key] of keys) expect({ step, key }).toEqual({ step, key: step });
   });
 
   // The answer step has no heading of its own: each question's statement

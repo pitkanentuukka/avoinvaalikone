@@ -126,13 +126,15 @@ function ErrorBanner({ message, onRetry, scrollIntoView = false }) {
     if (scrollIntoView) ref.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
   }, [message, scrollIntoView]);
   return (
-    <div ref={ref} role="alert" style={{
+    <div ref={ref} style={{
       padding: "14px 20px", borderRadius: "8px", background: palette.dangerLight,
       border: `1px solid #E8C0BA`, color: palette.danger, fontSize: "14px",
       display: "flex", justifyContent: "space-between", alignItems: "center",
       marginBottom: "20px",
     }}>
-      <span>{message}</span>
+      {/* The alert is the message alone, so the retry button isn't read
+          out as part of it (#186). */}
+      <span role="alert">{message}</span>
       {onRetry && (
         <button onClick={onRetry} style={{
           background: "none", border: `1px solid ${palette.danger}`, borderRadius: "4px",
@@ -148,6 +150,8 @@ function ErrorBanner({ message, onRetry, scrollIntoView = false }) {
 // when it appears, so a screen reader reads the new step instead of staying
 // on a button that has just been removed. tabIndex -1 lets it take focus
 // without adding it to the tab order; a heading isn't a control, so no ring.
+// It focuses only when it mounts, so each step's root needs a key of its own:
+// otherwise React reuses the previous step's heading and nothing moves.
 function StepHeading({ as = "h2", style, children }) {
   const Tag = as;
   const ref = useRef(null);
@@ -2166,7 +2170,7 @@ function VoterView() {
   // sets, constituency and research choice are all still in state.
   if (step === "match-failed") {
     return (
-      <div style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
+      <div key="match-failed" style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
         <StepHeading style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterMatchFailedTitle}</StepHeading>
         <p style={{ color: palette.textMuted, lineHeight: 1.7, marginBottom: "20px" }}>{t.voterMatchFailedDesc}</p>
         {error && <ErrorBanner message={error} />}
@@ -2181,7 +2185,7 @@ function VoterView() {
   // GDPR consent
   if (step === "consent") {
     return (
-      <div style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
+      <div key="consent" style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
         <StepHeading style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterConsentTitle}</StepHeading>
         <p style={{ color: palette.textMuted, lineHeight: 1.7, marginBottom: "16px" }}>
           {t.voterConsentDesc}
@@ -2226,7 +2230,7 @@ function VoterView() {
     const hasSaved = consentGiven && Object.keys(voterAnswers).length > 0;
     const allAnswered = activeQuestions.length > 0 && activeQuestions.every((q) => voterAnswers[q.id] !== undefined);
     return (
-      <div style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
+      <div key="select" style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
         <StepHeading style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterSelectTitle}</StepHeading>
         <p style={{ color: palette.textMuted, marginBottom: "16px" }}>{t.voterSelectDesc}</p>
         <MarkdownGuide content={voterGuideContent} label="Ohje vaalikoneen käyttöön" />
@@ -2297,7 +2301,7 @@ function VoterView() {
     const askedBy = ngosByQuestion[q.id] || [];
     const progress = (currentQ / activeQuestions.length) * 100;
     return (
-      <div style={{ maxWidth: 600, margin: "0 auto", padding: "40px 24px" }}>
+      <div key="answer" style={{ maxWidth: 600, margin: "0 auto", padding: "40px 24px" }}>
         <div style={{ marginBottom: "24px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", color: palette.textMuted, marginBottom: "8px" }}>
             <span>{askedBy.join(" · ")}</span><span>{currentQ + 1} / {activeQuestions.length}</span>
@@ -2343,7 +2347,7 @@ function VoterView() {
   // Weighting
   if (step === "weight") {
     return (
-      <div style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
+      <div key="weight" style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
         <StepHeading style={{ fontSize: "24px", fontWeight: 800, marginBottom: "8px" }}>{t.voterWeightTitle}</StepHeading>
         <p style={{ color: palette.textMuted, marginBottom: "28px", fontSize: "14px" }}>{t.voterWeightDesc}</p>
         {activeQuestions.map((q, i) => (
@@ -2382,7 +2386,7 @@ function VoterView() {
 
   // Results
   return (
-    <div style={{ maxWidth: 740, margin: "0 auto", padding: "40px 24px" }}>
+    <div key="results" style={{ maxWidth: 740, margin: "0 auto", padding: "40px 24px" }}>
       <StepHeading style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterResultsTitle}</StepHeading>
       <p style={{ color: palette.textMuted, marginBottom: "28px" }}>{t.voterResultsDesc}</p>
       {results.length === 0 && <p style={{ color: palette.textLight }}>{t.voterNoCandidates}</p>}
