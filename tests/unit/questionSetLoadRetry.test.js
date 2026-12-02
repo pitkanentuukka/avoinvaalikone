@@ -50,7 +50,7 @@ describe("VoterView", () => {
       errorText,
       loadConsent: () => consent,
       loadSavedAnswers: () => ({ answers: {}, weights: {}, sets: null }),
-      ...setters(state, ["QuestionSets", "SelectedSetIds", "Step", "Error", "VoterAnswers", "Weights"]),
+      ...setters(state, ["QuestionSets", "SelectedSetIds", "Step", "Error", "LoadError", "VoterAnswers", "Weights"]),
     };
     return run(extract("VoterView", "load", "\n    load();"), "load", deps).then(() => state);
   };
@@ -59,7 +59,8 @@ describe("VoterView", () => {
     const err = kind === "network" ? Object.assign(new Error("Verkkovirhe"), { network: true }) : httpError(kind);
     const state = await load(() => Promise.reject(err));
     expect(state.Step).toBe("load-failed");
-    expect(state.Error).toBe(err.message);
+    // The error itself, so its text follows a language switch.
+    expect(state.LoadError).toBe(err);
     expect(state.QuestionSets).toBeUndefined();
   });
 
@@ -69,16 +70,24 @@ describe("VoterView", () => {
     expect(state.QuestionSets).toEqual(SETS);
   });
 
+  // The text from the start of `marker` to the first line closing it at
+  // `indent` (a function or if body).
+  const block = (source, marker, indent = "  ") => {
+    const start = source.indexOf(marker);
+    if (start < 0) throw new Error(`${marker} not found`);
+    return source.slice(start, source.indexOf(`\n${indent}}`, start));
+  };
+
   test("a retry clears the error and loads again", () => {
     const voter = componentSource("VoterView");
     // The load effect reruns on each attempt...
-    expect(voter).toMatch(/load\(\);[\s\S]{0,400}?\}, \[attempt\]\);/);
+    const effect = block(voter, "useEffect(() => {\n    async function load()");
+    expect(voter.slice(voter.indexOf(effect) + effect.length)).toMatch(/^\n  \}, \[attempt\]\);/);
     // ...and the failed step's retry starts a new one, clearing the error.
-    const failed = voter.slice(voter.indexOf('step === "load-failed"'));
-    expect(failed).toMatch(/onRetry=\{retryLoad\}|onClick=\{retryLoad\}/);
-    const retry = voter.slice(voter.indexOf("function retryLoad()"));
-    expect(retry.slice(0, 300)).toMatch(/setError\(null\)/);
-    expect(retry.slice(0, 300)).toMatch(/setAttempt\(/);
+    expect(block(voter, 'if (step === "load-failed")')).toMatch(/onRetry=\{retryLoad\}/);
+    const retry = block(voter, "function retryLoad()");
+    expect(retry).toMatch(/setLoadError\(null\)/);
+    expect(retry).toMatch(/setAttempt\(/);
   });
 });
 
@@ -98,7 +107,7 @@ describe("NgoView approved sets", () => {
     const err = kind === "network" ? Object.assign(new Error("Verkkovirhe"), { network: true }) : httpError(kind);
     const state = await load(() => Promise.reject(err));
     expect(state.ApprovedSets).toBeNull();
-    expect(state.ApprovedError).toBe(err.message);
+    expect(state.ApprovedError).toBe(err);
     expect(state.ApprovedLoading).toBe(false);
   });
 
@@ -110,9 +119,10 @@ describe("NgoView approved sets", () => {
 
   test("the panel offers a retry for the error, and reopening it after a failure loads again", () => {
     const ngo = componentSource("NgoView");
-    expect(ngo).toMatch(/approvedError && <ErrorBanner message=\{approvedError\} onRetry=\{loadApproved\}/);
-    const open = ngo.slice(ngo.indexOf("function openApproved()"));
+    expect(ngo).toMatch(/approvedError && <ErrorBanner message=\{errorText\(approvedError, t\)\} onRetry=\{loadApproved\}/);
+    const start = ngo.indexOf("function openApproved()");
+    const open = ngo.slice(start, ngo.indexOf("\n  }", start));
     // Only a stored list skips the request; a failure stores none.
-    expect(open.slice(0, 300)).toMatch(/if \(approvedSets === null && !approvedLoading\) loadApproved\(\)/);
+    expect(open).toMatch(/if \(approvedSets === null && !approvedLoading\) loadApproved\(\)/);
   });
 });

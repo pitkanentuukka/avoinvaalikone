@@ -1298,7 +1298,7 @@ function NgoView() {
       const sets = await api.getQuestionSets();
       setApprovedSets(sets);
     } catch (e) {
-      setApprovedError(errorText(e, t));
+      setApprovedError(e);
     } finally {
       setApprovedLoading(false);
     }
@@ -1367,7 +1367,7 @@ function NgoView() {
             </div>
             <div style={{ padding: "20px 28px" }}>
               {approvedLoading && <div style={{ color: palette.textMuted, textAlign: "center", padding: "32px 0" }}>{t.ngoApprovedLoading}</div>}
-              {!approvedLoading && approvedError && <ErrorBanner message={approvedError} onRetry={loadApproved} />}
+              {!approvedLoading && approvedError && <ErrorBanner message={errorText(approvedError, t)} onRetry={loadApproved} />}
               {!approvedLoading && approvedSets && approvedSets.length === 0 && (
                 <div style={{ color: palette.textMuted, textAlign: "center", padding: "32px 0" }}>{t.ngoNoApproved}</div>
               )}
@@ -2040,6 +2040,9 @@ function VoterView() {
   const [includeInResearch, setIncludeInResearch] = useState(true);
   // Bumped by the retry on a failed load, which reruns the load effect.
   const [attempt, setAttempt] = useState(0);
+  // The failed load's error itself, so its text follows a language switch:
+  // on the load-failed step it is the whole page.
+  const [loadError, setLoadError] = useState(null);
 
   useEffect(() => {
     async function load() {
@@ -2065,19 +2068,17 @@ function VoterView() {
       } catch (e) {
         // Without the sets there is no quiz to show: a step of its own with
         // a retry (#185), not the error over an empty quiz.
-        setError(errorText(e, t));
+        setLoadError(e);
         setStep("load-failed");
       }
     }
     load();
-    // Runs once per attempt: with `t` as a dependency, a language switch
-    // would reload the sets and reset the voter's step. The error text is
-    // chosen when the load fails, as in every other view.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Runs once per attempt. The error is kept as it is and turned into text
+    // when shown, so a language switch needn't reload the sets.
   }, [attempt]);
 
   function retryLoad() {
-    setError(null);
+    setLoadError(null);
     setStep("loading");
     setAttempt((n) => n + 1);
   }
@@ -2173,7 +2174,9 @@ function VoterView() {
   if (step === "load-failed") {
     return (
       <div style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
-        <ErrorBanner message={error} onRetry={retryLoad} />
+        <h2 style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterLoadFailedTitle}</h2>
+        <p style={{ color: palette.textMuted, lineHeight: 1.7, marginBottom: "20px" }}>{t.voterLoadFailedDesc}</p>
+        {loadError && <ErrorBanner message={errorText(loadError, t)} onRetry={retryLoad} />}
       </div>
     );
   }
