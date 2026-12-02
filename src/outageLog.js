@@ -50,8 +50,9 @@ function createOutageLog(
     // Looked up per line, not captured here, so anything that replaces
     // console.error later (a test spy) sees the lines.
     log = (line) => console.error(line),
-    // Called with the line that announces an outage, at most once per
-    // alertIntervalMs.
+    // Called with the line that announces an outage (or, if the alert
+    // interval held that back, a later line of the same outage), at most
+    // once per alertIntervalMs.
     alert = sentryAlert(name),
     alertIntervalMs = DEFAULT_ALERT_INTERVAL_MS,
     // unref'd: a held recovery line must not keep the process alive.
@@ -106,16 +107,19 @@ function createOutageLog(
     emit(t, line);
     if (alertPending && alertDue(t)) sendAlert(t, line);
   };
-  // The recovery line, an alert too if the outage was never announced. An
-  // outage whose alert was held back and that is over now is counted in the
-  // next one.
+  // The recovery line, an alert too if the outage was never announced, or if
+  // its alert was held back and the alert interval is over by now (it was
+  // failing all that time: no summary came only because nothing asked the
+  // dependency). One whose held-back alert still isn't due is counted in the
+  // next alert.
   const emitRecovery = (t) => {
     if (!announced) return announce(t, recoveredLine(), false);
-    if (alertPending) {
-      alertPending = false;
-      unalerted++;
-    }
-    emit(t, recoveredLine());
+    const line = recoveredLine();
+    emit(t, line);
+    if (!alertPending) return;
+    if (alertDue(t)) return sendAlert(t, line);
+    alertPending = false;
+    unalerted++;
   };
   // An outage that started and ended within a minute of the last line never
   // had a line of its own: say so, with its error.

@@ -176,7 +176,10 @@ introduces.
   reaches that handler (the limiters fail open), so its outage log
   (`src/outageLog.js`) sends the line announcing an outage to Sentry as an
   error (so the default high-priority alert rule notifies), one issue per
-  dependency, at most once per 30 min per log and replica (#184).
+  dependency, at most once per 30 min per dependency and replica; an outage
+  the interval held back is sent with a later line if it outlasts it (#184).
+  Sentry notifies on a new or regressed issue, not on more events in an open
+  one, so resolve the issue once the dependency is back.
 - **Slow-query & pool logging** (`src/db/pool.js`) — logs any query over 500 ms
   and warns every 30s when the pool has waiting requests (the early signal to
   raise `PG_POOL_MAX` or replica count).

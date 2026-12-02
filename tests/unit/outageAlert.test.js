@@ -153,6 +153,59 @@ describe("the alert interval", () => {
     ]);
   });
 
+  // Review round 2: on a quiet night nothing may ask the store between a
+  // summary and the recovery; an outage that outlasted the alert interval
+  // still alerts, with its recovery line.
+  test("a held-back outage still failing after it alerts with its recovery line", () => {
+    const { log, lines, alerts, advance } = setup({ alertIntervalMs: 30 * MIN });
+    log.failure("blip");
+    advance(2 * MIN);
+    log.recovered();
+    advance(3 * MIN);
+    log.failure("down"); // 5 min: pending
+    advance(24 * MIN);
+    log.failure("down"); // 29 min: summary, alert not due yet
+    expect(alerts).toHaveLength(1);
+    advance(21 * MIN);
+    log.recovered(); // 50 min
+    expect(lines.at(-1)).toMatch(/^Store recovered/);
+    expect(alerts).toEqual(["Store failing: blip", lines.at(-1)]);
+  });
+
+  test("an unannounced outage that ends within it is counted exactly once", () => {
+    const { log, alerts, advance } = setup({ alertIntervalMs: 30 * MIN });
+    log.failure("a");
+    advance(2 * MIN);
+    log.recovered();
+    advance(10_000);
+    log.failure("b"); // held: within a minute of the recovery line
+    log.recovered();
+    advance(MIN); // "failed again and recovered" goes out, not alerted
+    advance(60 * MIN);
+    log.failure("c");
+    expect(alerts).toEqual(["Store failing: a", "Store failing: c (1 earlier outage since the last alert)"]);
+  });
+
+  test("a held-back outage whose recovery is held and then merged into a failure stays one outage", () => {
+    const { log, lines, alerts, advance } = setup({ alertIntervalMs: 30 * MIN });
+    log.failure("a");
+    advance(2 * MIN);
+    log.recovered();
+    advance(5 * MIN);
+    log.failure("b"); // pending
+    advance(10_000);
+    log.recovered(); // held: within a minute of the "failing" line
+    log.failure("b"); // before the held recovery went out: the same outage
+    for (let i = 0; i < 30; i++) {
+      advance(MIN);
+      log.failure("b");
+    }
+    expect(alerts).toHaveLength(2);
+    expect(alerts[1]).toMatch(/^Store still failing: /);
+    expect(alerts[1]).not.toMatch(/earlier outage/);
+    expect(lines.filter((l) => /recovered/.test(l))).toHaveLength(1);
+  });
+
   test("an alert that throws doesn't make the outage alert again", () => {
     let calls = 0;
     const { log, lines, advance } = setup({
