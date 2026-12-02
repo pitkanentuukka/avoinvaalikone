@@ -301,8 +301,9 @@ curl -sI https://avoinvaalikone.fi/api/question-sets | grep cf-cache-status
 
 # Second request — served from edge
 curl -sI https://avoinvaalikone.fi/api/question-sets | grep cf-cache-status
-# cf-cache-status: HIT  (UPDATING/EXPIRED/REVALIDATED/STALE if the entry
-# expired between the two requests are fine too)
+# cf-cache-status: HIT  (UPDATING/EXPIRED/REVALIDATED/STALE are fine too if
+# the first was a HIT: the entry expired in between. After a MISS they mean
+# the edge TTL is near zero and every request reaches the origin.)
 
 # A new query string is served from the same edge entry
 curl -sI "https://avoinvaalikone.fi/api/question-sets?x=$(date +%s)$$" | grep cf-cache-status
@@ -313,7 +314,8 @@ curl -sI "https://avoinvaalikone.fi/api/question-sets?x=$(date +%s)$$" | grep cf
 # rule): request it twice, then with a new query string
 curl -sI https://avoinvaalikone.fi/api/candidates | grep cf-cache-status; sleep 2
 curl -sI https://avoinvaalikone.fi/api/candidates | grep cf-cache-status
-# cf-cache-status: HIT  (DYNAMIC: the Cache Rule doesn't cover /api/candidates)
+# cf-cache-status: HIT  (a stale status after a HIT, as above;
+# DYNAMIC: the Cache Rule doesn't cover /api/candidates)
 curl -sI "https://avoinvaalikone.fi/api/candidates?x=$(date +%s)$$" | grep cf-cache-status
 # cf-cache-status: HIT  (MISS: the query string reaches the cache key; on the
 # Free plan, check this path's rewrite rule)

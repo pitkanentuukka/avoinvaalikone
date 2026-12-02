@@ -8,9 +8,11 @@
 // curl is a stub that plays Cloudflare's edge cache: a request is a HIT when
 // its cache key was seen before, else a MISS that stores the key. STUB_CF_KEY
 // picks the cache key: "url" (Cloudflare's default, query string included) or
-// "path" (query string ignored). STUB_CACHED is what a request for a seen key
-// answers (default HIT; a stale status plays an entry that just expired). STUB_PROBE makes the query-string probe
-// answer a fixed CF-Cache-Status, or one of the shapes below. STUB_STYLE=http1
+// "path" (query string ignored). STUB_SEQ, e.g. "HIT EXPIRED", overrides
+// that for requests without a query string: the n-th request to a path
+// answers the n-th status (an entry that expires between the two requests,
+// or a zero edge TTL). STUB_PROBE makes the query-string probe answer a fixed
+// CF-Cache-Status, or one of the shapes below. STUB_STYLE=http1
 // answers like an HTTP/1.1 server: capitalised header name, lowercase value.
 // STUB_HANG=all plays a connection that never answers (a stuck TLS handshake,
 // a black-holed route): a curl given --max-time/-m "waits" that long and
@@ -84,6 +86,12 @@ ${Object.entries(PROBE_SHAPES).map(([k, v]) => `    ${k}) printf '${v}'; exit 0 
     *) reply "$STUB_PROBE" ;;
   esac
 esac
+if [ -n "\${STUB_SEQ:-}" ]; then
+  case "$url" in *\\?*) ;; *)
+    n=$(grep -cxF "$url" "$STUB_DIR/requests")
+    reply "$(echo $STUB_SEQ | cut -d' ' -f"$n")" ;;
+  esac
+fi
 mode=$STUB_CF_KEY
 case "$url" in */api/candidates*) mode=\${STUB_CF_KEY_CANDIDATES:-$mode} ;; esac
 case "$mode" in
@@ -94,7 +102,7 @@ case "$mode" in
   error503) printf 'HTTP/2 503\\r\\ncf-cache-status: DYNAMIC\\r\\n\\r\\n'; exit 0 ;;
   *) key=$url ;;
 esac
-if grep -qxF "$key" "$STUB_DIR/cache" 2>/dev/null; then reply "\${STUB_CACHED:-HIT}"; fi
+if grep -qxF "$key" "$STUB_DIR/cache" 2>/dev/null; then reply HIT; fi
 echo "$key" >> "$STUB_DIR/cache"
 reply MISS
 `;
@@ -203,21 +211,38 @@ test.each(["UPDATING", "EXPIRED", "REVALIDATED", "STALE"])(
   }
 );
 
-// Issue #177: the entry can also expire between the first and the second
-// request (about 2 s in every 300); a stale entry there still proves the
-// Cache Rule covers the path.
+// Issue #177: the entry can also expire between the first request (a HIT)
+// and the second (about 2 s in every 300); a stale entry there still proves
+// the Cache Rule covers the path.
 test.each(["UPDATING", "EXPIRED", "REVALIDATED", "STALE"])(
-  "a second request that finds the entry %s also passes",
+  "a second request that finds the entry %s after a HIT also passes",
   (status) => {
-    const res = run("path", "", "", "", { STUB_CACHED: status });
+    const res = run("path", "HIT", "", "", { STUB_SEQ: `HIT ${status}` });
     expect(res.stderr).toBe("");
-    expect(res.stdout).toContain(`CF-Cache-Status for ${URL}: first=MISS second=${status}\n`);
+    expect(res.stdout).toContain(`CF-Cache-Status for ${URL}: first=HIT second=${status}\n`);
     expect(res.status).toBe(0);
   }
 );
 
-test.each(["MISS", "BYPASS"])("a second request answering %s still fails", (status) => {
-  const res = run("path", "", "", "", { STUB_CACHED: status });
+// Review round 1 (#177): a stale second request after anything but a HIT is
+// what a zero edge TTL looks like (every request goes to the origin), so it
+// still fails, saying so.
+test.each([
+  ["MISS", "EXPIRED"],
+  ["EXPIRED", "EXPIRED"],
+  ["REVALIDATED", "REVALIDATED"],
+  ["UPDATING", "UPDATING"],
+  ["STALE", "STALE"],
+  ["MISS", "UPDATING"],
+])("first=%s second=%s fails as a zero edge TTL", (first, second) => {
+  const res = run("path", "", "", "", { STUB_SEQ: `${first} ${second}` });
+  expect(res.status).toBe(1);
+  expect(res.stderr).toMatch(new RegExp(`second request to .*/api/question-sets found the entry already expired \\(${second}\\)`));
+  expect(res.stderr).toMatch(/Edge TTL/);
+});
+
+test.each(["MISS", "BYPASS"])("a second request answering %s after a HIT still fails", (status) => {
+  const res = run("path", "", "", "", { STUB_SEQ: `HIT ${status}` });
   expect(res.status).toBe(1);
   expect(res.stderr).toMatch(new RegExp(`expected HIT on the second request to .*, got ${status}`));
 });

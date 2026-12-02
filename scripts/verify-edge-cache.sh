@@ -44,9 +44,7 @@ status_of() {
 }
 
 # A CF-Cache-Status saying the edge had the entry: fresh (HIT), or stale
-# because it expired a moment ago (UPDATING, EXPIRED, …). With s-maxage=300
-# the entry expires between two requests 2 s apart about once in 150 runs
-# (#177); a stale answer proves the Cache Rule covers the path just as well.
+# because it expired a moment ago (UPDATING, EXPIRED, …).
 is_cached() {
   case "$1" in
     HIT|UPDATING|STALE|REVALIDATED|EXPIRED) return 0 ;;
@@ -74,16 +72,24 @@ probe_query_string() {
 }
 
 # Two requests to $1, 2 s apart: the first may legitimately be MISS/EXPIRED
-# right after a deploy or TTL expiry, the second must find the entry cached
-# (is_cached) if the Cache Rule covers $1. A retry instead would make the
-# slowest run too long for the deploy step's limit.
+# right after a deploy or TTL expiry, the second must be a HIT if the Cache
+# Rule covers $1. Or stale, if the first was a HIT: with s-maxage=300 the
+# entry expires between the two about once in 150 checks (#177). A stale
+# second after anything else is what a zero edge TTL looks like, so it fails.
+# (Retrying instead would push the slowest run past the time the deploy step
+# leaves it.)
 check_cached() {
   local url=$1 first second
   first=$(status_of "$url")
   sleep 2
   second=$(status_of "$url")
   echo "CF-Cache-Status for $url: first=$first second=$second"
-  is_cached "$second" && return 0
+  [ "$second" = HIT ] && return 0
+  if is_cached "$second"; then
+    [ "$first" = HIT ] && return 0
+    echo "FAIL: the second request to $url found the entry already expired ($second) 2 s after the first ($first): the edge keeps it for almost no time, so every request reaches the origin. Check the Cache Rule's Edge TTL (\"respect origin\") and the origin's Cache-Control s-maxage (docs/scaling.md)." >&2
+    return 1
+  fi
   case "$second" in
     NO_RESPONSE)
       echo "FAIL: the request to $url failed before a CF-Cache-Status header arrived (timed out or unreachable; curl's error is above), so the cache couldn't be checked." >&2 ;;
