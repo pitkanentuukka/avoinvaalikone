@@ -2147,6 +2147,18 @@ function VoterView() {
     setStep("weight");
   }
 
+  // From the weight step, keeping every answer and weight (#187): the header
+  // navigation would unmount the view and lose them all for a voter who
+  // declined browser storage.
+  function backToQuestions() {
+    setCurrentQ(Math.max(0, activeQuestions.length - 1));
+    setStep("answer");
+  }
+
+  function backToSets() {
+    setStep("select");
+  }
+
   if (step === "loading" || step === "loading-results") return <LoadingState text={step === "loading-results" ? t.voterCalculating : t.loading} />;
 
   // The match failed even after the API client's own retry. Answers, weights,
@@ -2259,7 +2271,7 @@ function VoterView() {
           </Card>
         ))}
         <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "10px" }}>
-          {hasSaved && allAnswered ? (
+          {allAnswered ? (
             <>
               <Button size="lg" onClick={() => setStep("weight")} disabled={selectedSetIds.size === 0}>
                 {t.voterContinueToResults}
@@ -2362,6 +2374,10 @@ function VoterView() {
         <div style={{ marginTop: "20px", display: "flex", gap: "12px" }}>
           <Button size="lg" onClick={finishWeighting}>{t.voterShowResults}</Button>
           <Button variant="ghost" size="lg" onClick={finishWeighting}>{t.voterSkipWeighting}</Button>
+        </div>
+        <div style={{ marginTop: "16px", display: "flex", gap: "20px", flexWrap: "wrap" }}>
+          <button onClick={backToQuestions} style={{ background: "none", border: "none", padding: 0, color: palette.textMuted, cursor: "pointer", fontSize: "13px", fontFamily: "'Source Serif 4', Georgia, serif", textDecoration: "underline" }}>{t.voterBackToQuestions}</button>
+          <button onClick={backToSets} style={{ background: "none", border: "none", padding: 0, color: palette.textMuted, cursor: "pointer", fontSize: "13px", fontFamily: "'Source Serif 4', Georgia, serif", textDecoration: "underline" }}>{t.voterBackToSets}</button>
         </div>
       </div>
     );
