@@ -17,13 +17,14 @@ function componentSource(view) {
   return SOURCE.slice(start, next < 0 ? undefined : next);
 }
 
-// The text of `async function <name>()` up to the line `end` that follows it.
-function extract(view, name, end) {
+// The text of `async function <name>()` up to `end`, which is left out, or
+// with `through`, kept (the function's own closing brace).
+function extract(view, name, end, { through = false } = {}) {
   const component = componentSource(view);
   const start = component.indexOf(`async function ${name}()`);
   const stop = component.indexOf(end, start);
   if (start < 0 || stop < 0) throw new Error(`${name} not found in ${view}`);
-  return component.slice(start, stop);
+  return component.slice(start, through ? stop + end.length : stop);
 }
 
 function run(code, name, deps) {
@@ -90,7 +91,7 @@ describe("NgoView approved sets", () => {
       errorText,
       ...setters(state, ["ApprovedSets", "ApprovedLoading", "ApprovedError"]),
     };
-    return run(extract("NgoView", "loadApproved", "\n  }\n"), "loadApproved", deps).then(() => state);
+    return run(extract("NgoView", "loadApproved", "\n  }\n", { through: true }), "loadApproved", deps).then(() => state);
   };
 
   test.each([[429], [503], ["network"]])("a failed load (%s) caches nothing and shows the error", async (kind) => {

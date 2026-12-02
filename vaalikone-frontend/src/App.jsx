@@ -1286,19 +1286,27 @@ function NgoView() {
   const [showApproved, setShowApproved] = useState(false);
   const [approvedSets, setApprovedSets] = useState(null);
   const [approvedLoading, setApprovedLoading] = useState(false);
+  const [approvedError, setApprovedError] = useState(null);
 
-  async function openApproved() {
-    setShowApproved(true);
-    if (approvedSets !== null) return;
+  // A failure stores no list (it would read as "no approved sets" until a
+  // reload, #185): the panel shows the error with a retry, and reopening it
+  // loads again.
+  async function loadApproved() {
     setApprovedLoading(true);
+    setApprovedError(null);
     try {
       const sets = await api.getQuestionSets();
       setApprovedSets(sets);
-    } catch {
-      setApprovedSets([]);
+    } catch (e) {
+      setApprovedError(errorText(e, t));
     } finally {
       setApprovedLoading(false);
     }
+  }
+
+  function openApproved() {
+    setShowApproved(true);
+    if (approvedSets === null && !approvedLoading) loadApproved();
   }
 
   function addQuestion() { setQuestions((q) => [...q, ""]); }
@@ -1359,6 +1367,7 @@ function NgoView() {
             </div>
             <div style={{ padding: "20px 28px" }}>
               {approvedLoading && <div style={{ color: palette.textMuted, textAlign: "center", padding: "32px 0" }}>{t.ngoApprovedLoading}</div>}
+              {!approvedLoading && approvedError && <ErrorBanner message={approvedError} onRetry={loadApproved} />}
               {!approvedLoading && approvedSets && approvedSets.length === 0 && (
                 <div style={{ color: palette.textMuted, textAlign: "center", padding: "32px 0" }}>{t.ngoNoApproved}</div>
               )}
@@ -2029,6 +2038,8 @@ function VoterView() {
   const [error, setError] = useState(null);
   const [consentGiven, setConsentGiven] = useState(() => loadConsent());
   const [includeInResearch, setIncludeInResearch] = useState(true);
+  // Bumped by the retry on a failed load, which reruns the load effect.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     async function load() {
@@ -2052,16 +2063,24 @@ function VoterView() {
           setStep("consent");
         }
       } catch (e) {
+        // Without the sets there is no quiz to show: a step of its own with
+        // a retry (#185), not the error over an empty quiz.
         setError(errorText(e, t));
-        setStep("consent");
+        setStep("load-failed");
       }
     }
     load();
-    // Runs once: with `t` as a dependency, a language switch would reload the
-    // sets and reset the voter's step. The error text is chosen when the load
-    // fails, as in every other view.
+    // Runs once per attempt: with `t` as a dependency, a language switch
+    // would reload the sets and reset the voter's step. The error text is
+    // chosen when the load fails, as in every other view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [attempt]);
+
+  function retryLoad() {
+    setError(null);
+    setStep("loading");
+    setAttempt((n) => n + 1);
+  }
 
   const approvedSets = questionSets;
   // A single question can belong to several selected sets (NGOs that posed the
@@ -2148,6 +2167,16 @@ function VoterView() {
   }
 
   if (step === "loading" || step === "loading-results") return <LoadingState text={step === "loading-results" ? t.voterCalculating : t.loading} />;
+
+  // The question sets couldn't be loaded, even after the API client's own
+  // retry (or a 429): nothing to answer yet.
+  if (step === "load-failed") {
+    return (
+      <div style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
+        <ErrorBanner message={error} onRetry={retryLoad} />
+      </div>
+    );
+  }
 
   // The match failed even after the API client's own retry. Answers, weights,
   // sets, constituency and research choice are all still in state.
