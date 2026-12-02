@@ -28,9 +28,9 @@
 // log, though: a flapping dependency starts a new outage about every minute,
 // and an alert each time, on every replica, would use up the Sentry quota on
 // election night and crowd out the real errors. An outage announced within
-// the alert interval is still alerted, with its next summary line, if it is
-// still failing once the interval is over; one that ended by then is counted
-// in the next alert.
+// the alert interval is still alerted with its next line (a summary, or its
+// recovery) if that comes once the interval is over; one whose next line
+// comes before is counted in the next alert.
 const DEFAULT_INTERVAL_MS = 60_000;
 const DEFAULT_ALERT_INTERVAL_MS = 30 * 60_000;
 
@@ -108,9 +108,10 @@ function createOutageLog(
     if (alertPending && alertDue(t)) sendAlert(t, line);
   };
   // The recovery line, an alert too if the outage was never announced, or if
-  // its alert was held back and the alert interval is over by now (it was
-  // failing all that time: no summary came only because nothing asked the
-  // dependency). One whose held-back alert still isn't due is counted in the
+  // its alert was held back and the alert interval is over by now. (The
+  // outage may have ended well before: the store only sees its recovery on
+  // the next request. Still one alert per interval, for an outage that
+  // happened.) One whose held-back alert still isn't due is counted in the
   // next alert.
   const emitRecovery = (t) => {
     if (!announced) return announce(t, recoveredLine(), false);

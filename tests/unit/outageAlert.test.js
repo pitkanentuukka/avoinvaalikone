@@ -172,6 +172,23 @@ describe("the alert interval", () => {
     expect(alerts).toEqual(["Store failing: blip", lines.at(-1)]);
   });
 
+  test("a held-back outage whose held recovery goes out after it alerts with that line", () => {
+    const { log, lines, alerts, advance } = setup({ alertIntervalMs: 30 * MIN });
+    log.failure("blip");
+    advance(2 * MIN);
+    log.recovered();
+    advance(3 * MIN);
+    log.failure("down"); // 5 min: pending
+    advance(24.5 * MIN);
+    log.failure("down"); // 29.5 min: summary, alert not due yet
+    advance(20_000);
+    log.recovered(); // 29m50s: held, within a minute of the summary
+    expect(alerts).toHaveLength(1);
+    advance(MIN); // the held recovery goes out at 30m30s, past the interval
+    expect(lines.at(-1)).toMatch(/^Store recovered/);
+    expect(alerts).toEqual(["Store failing: blip", lines.at(-1)]);
+  });
+
   test("an unannounced outage that ends within it is counted exactly once", () => {
     const { log, alerts, advance } = setup({ alertIntervalMs: 30 * MIN });
     log.failure("a");
