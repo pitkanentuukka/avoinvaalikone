@@ -30,7 +30,7 @@ across 3 Node processes.
 
 | File | Change |
 |------|--------|
-| `src/middleware/cacheControl.js` | New — `publicCache(sMaxage)` and `noStore` helpers |
+| `src/middleware/cacheControl.js` | New — `publicCache(sMaxage)` and `noStore` helpers, and `noStoreOnError` (every error response `no-store`, #176) |
 | `src/routes/questionSets.js` | `GET /api/question-sets` → `Cache-Control: public, max-age=60, s-maxage=300, stale-while-revalidate=600` + micro-cache |
 | `src/routes/candidates.js` | `GET /api/candidates` and `GET /api/candidates/:id` → same headers + micro-cache; party-token routes → `no-store` |
 | `src/index.js` | Admin routes → `no-store` |
@@ -288,9 +288,18 @@ addresses is bounded by neither; for that, rely on Cloudflare's DDoS and bot
 protection. Each candidate-page request that gets past both caches costs the
 database one or two primary-key lookups.
 
-**Safety:** The rule only caches responses where the origin sends
-`Cache-Control: public, s-maxage=...`. Party-token and admin routes send
-`no-store`, and POST requests are never cached by Cloudflare.
+**Safety:** With Edge TTL "respect origin", Cloudflare follows the origin's
+`Cache-Control`, and caches a response that has none at its default TTL for
+that status (a 404 for a few minutes, for example). So the API's responses
+carry one: successful public reads send `public, s-maxage=...`; party-token
+and admin routes send `no-store`; and every error response Express sends
+(status 400 and above, including the terminal 404 and the error handler's
+500) is marked `no-store` when its headers are written (`noStoreOnError` in
+`src/middleware/cacheControl.js`), so a failed read is never served to other
+visitors from the edge. Two responses have none: the HTTP→HTTPS redirect,
+which is harmless to cache, and the 400/431 Node itself writes
+for a malformed or oversized request, statuses Cloudflare doesn't cache by
+default. POST requests are never cached by Cloudflare.
 
 ### 4. Verify edge caching
 

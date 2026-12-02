@@ -32,7 +32,9 @@ const common = {
   message: { error: "Liian monta pyyntöä. Yritä myöhemmin uudelleen." },
   // no-store: publicCache() has already marked the response cacheable
   // (s-maxage=300), and Cloudflare could keep one client's 429 and serve it
-  // to every visitor of that URL. Retry-After by hand, as the library only
+  // to every visitor of that URL. noStoreOnError (src/index.js) does this for
+  // every error too; set here as well so the limiter is safe wherever it is
+  // mounted. Retry-After by hand, as the library only
   // sets it along with the rate-limit headers.
   handler: (req, res, next, options) => {
     const resetTime = req.rateLimit?.resetTime;
