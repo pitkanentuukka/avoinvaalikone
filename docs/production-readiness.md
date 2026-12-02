@@ -71,6 +71,10 @@ introduces.
 - Tokened/admin routes (`/api/admin/*`, `/api/candidates/party/*`) send
   `no-store` so they can never be edge-cached even if a broad rule matches the
   path.
+- Every error response (status ≥ 400) is `no-store` (`noStoreOnError`,
+  mounted first in `src/index.js`), overriding the public header on a failed
+  public read, so a 404 or 500 is never served to other visitors from the
+  edge.
 - `scripts/verify-edge-cache.sh [host]` checks that the edge rule is actually
   active (two requests each to `/api/question-sets` and `/api/candidates`;
   the second must be `cf-cache-status: HIT`, and a request with a never-seen
