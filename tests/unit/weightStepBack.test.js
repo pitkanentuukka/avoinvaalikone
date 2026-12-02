@@ -24,7 +24,7 @@ function runHandler(name, deps) {
       (v) => calls.push([k, v]),
     ])
   );
-  const all = { ...setters, ...deps };
+  const all = { window: { scrollTo: () => calls.push(["scrollTo"]) }, ...setters, ...deps };
   new Function(...Object.keys(all), `${VOTER.slice(start, end)}\n${name}();`)(...Object.values(all));
   return calls;
 }
@@ -33,16 +33,13 @@ const QUESTIONS = [{ id: "q1" }, { id: "q2" }, { id: "q3" }];
 
 test("back to the questions opens the last question, keeping the answers", () => {
   const calls = runHandler("backToQuestions", { activeQuestions: QUESTIONS });
-  expect(calls).toContainEqual(["CurrentQ", 2]);
-  expect(calls).toContainEqual(["Step", "answer"]);
-  expect(calls.map(([k]) => k)).not.toEqual(expect.arrayContaining(["VoterAnswers"]));
-  expect(calls.map(([k]) => k)).not.toEqual(expect.arrayContaining(["Weights"]));
+  // Nothing but the step, the question and the scroll position changes.
+  expect(calls).toEqual([["CurrentQ", 2], ["Step", "answer"], ["scrollTo"]]);
 });
 
 test("back to the sets opens the set selection, keeping the answers", () => {
   const calls = runHandler("backToSets", {});
-  expect(calls).toContainEqual(["Step", "select"]);
-  expect(calls.map(([k]) => k)).not.toEqual(expect.arrayContaining(["VoterAnswers", "Weights", "SelectedSetIds", "Constituency"]));
+  expect(calls).toEqual([["Step", "select"], ["scrollTo"]]);
 });
 
 function stepJsx(step) {

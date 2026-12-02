@@ -2150,13 +2150,17 @@ function VoterView() {
   // From the weight step, keeping every answer and weight (#187): the header
   // navigation would unmount the view and lose them all for a voter who
   // declined browser storage.
+  // The weight step is long and its links sit at the bottom: start the next
+  // step from the top, where its controls (the constituency) are.
   function backToQuestions() {
     setCurrentQ(Math.max(0, activeQuestions.length - 1));
     setStep("answer");
+    window.scrollTo(0, 0);
   }
 
   function backToSets() {
     setStep("select");
+    window.scrollTo(0, 0);
   }
 
   if (step === "loading" || step === "loading-results") return <LoadingState text={step === "loading-results" ? t.voterCalculating : t.loading} />;
