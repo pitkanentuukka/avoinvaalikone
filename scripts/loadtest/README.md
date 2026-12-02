@@ -108,10 +108,17 @@ on the public GET endpoints and `Cache-Control: no-store` on party-token and
 admin routes, so only the intended responses are cached. POST requests are
 never cached by Cloudflare.
 
-Under steady traffic a change reaches voters within about 7 minutes: up to
-60 s in the backend's micro-cache, 300 s at the edge (`s-maxage`) and 60 s in
-the browser (`max-age`). Once the edge entry has expired, a request in the
-next 10 minutes (`stale-while-revalidate`) still gets the old copy
-(`cf-cache-status: UPDATING`) while Cloudflare refreshes it, so on a quiet
-path one visitor can see a copy up to about 17 minutes old. If an admin change
-must be visible immediately, purge manually: Cloudflare dashboard → Caching → Purge by URL.
+Under steady traffic a change reaches voters within about 6 minutes: up to
+60 s in each backend replica's micro-cache, then up to 300 s at the edge
+(`s-maxage`). Browsers count Cloudflare's `Age` header, so their `max-age`
+doesn't add to that. Both the edge and browsers may also serve a copy past
+its lifetime while they refresh it (`stale-while-revalidate`): Cloudflare
+can answer `UPDATING` with the old copy, and a browser can reuse a copy up to
+11 minutes old once. So on a quiet path the worst case is about 16 minutes.
+
+If an admin change must be visible sooner, wait a minute after making it, so
+the micro-cache copies have expired (purging earlier lets the edge store the
+old copy again for another 5 minutes), then purge the URL: Cloudflare
+dashboard → Caching → Purge by URL. Each candidate page
+(`/api/candidates/<id>`) is a URL of its own. Browsers that already hold a
+copy keep it until it expires.
