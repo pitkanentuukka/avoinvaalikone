@@ -301,7 +301,8 @@ curl -sI https://avoinvaalikone.fi/api/question-sets | grep cf-cache-status
 
 # Second request — served from edge
 curl -sI https://avoinvaalikone.fi/api/question-sets | grep cf-cache-status
-# cf-cache-status: HIT
+# cf-cache-status: HIT  (UPDATING/EXPIRED/REVALIDATED/STALE if the entry
+# expired between the two requests are fine too)
 
 # A new query string is served from the same edge entry
 curl -sI "https://avoinvaalikone.fi/api/question-sets?x=$(date +%s)$$" | grep cf-cache-status

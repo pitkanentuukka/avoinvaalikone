@@ -43,6 +43,17 @@ status_of() {
          }'
 }
 
+# A CF-Cache-Status saying the edge had the entry: fresh (HIT), or stale
+# because it expired a moment ago (UPDATING, EXPIRED, …). With s-maxage=300
+# the entry expires between two requests 2 s apart about once in 150 runs
+# (#177); a stale answer proves the Cache Rule covers the path just as well.
+is_cached() {
+  case "$1" in
+    HIT|UPDATING|STALE|REVALIDATED|EXPIRED) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # The endpoints ignore the query string, so the edge must too: with
 # Cloudflare's default cache key, every new query string is a MISS that goes
 # to the origin (#159). A never-seen query string on $1 must hit the entry a
@@ -52,9 +63,8 @@ probe_query_string() {
   local url=$1 probe
   probe=$(status_of "$url?cache-key-check=$(date +%s)-$$-$RANDOM")
   echo "CF-Cache-Status for $url with a new query string: $probe"
+  is_cached "$probe" && return 0
   case "$probe" in
-    HIT|UPDATING|STALE|REVALIDATED|EXPIRED)
-      return 0 ;;
     MISS)
       echo "FAIL: a new query string on $url missed the edge cache — the query string still reaches the cache key. Set the Cache Rule's Cache key → Query string → Ignore query string, or on the Free plan add the URL Rewrite Rule for this path that drops it (docs/scaling.md, \"3. Create the Cloudflare Cache Rule\")." >&2 ;;
     *)
@@ -64,17 +74,17 @@ probe_query_string() {
 }
 
 # Two requests to $1, 2 s apart: the first may legitimately be MISS/EXPIRED
-# right after a deploy or TTL expiry, the second must be a HIT if the Cache
-# Rule covers $1.
+# right after a deploy or TTL expiry, the second must find the entry cached
+# (is_cached) if the Cache Rule covers $1. A retry instead would make the
+# slowest run too long for the deploy step's limit.
 check_cached() {
   local url=$1 first second
   first=$(status_of "$url")
   sleep 2
   second=$(status_of "$url")
   echo "CF-Cache-Status for $url: first=$first second=$second"
+  is_cached "$second" && return 0
   case "$second" in
-    HIT)
-      return 0 ;;
     NO_RESPONSE)
       echo "FAIL: the request to $url failed before a CF-Cache-Status header arrived (timed out or unreachable; curl's error is above), so the cache couldn't be checked." >&2 ;;
     MISSING)
