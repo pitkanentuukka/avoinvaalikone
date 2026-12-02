@@ -302,9 +302,11 @@ curl -sI https://avoinvaalikone.fi/api/question-sets | grep cf-cache-status
 # Second request — served from edge
 curl -sI https://avoinvaalikone.fi/api/question-sets | grep cf-cache-status
 # cf-cache-status: HIT  (UPDATING/EXPIRED/REVALIDATED/STALE are fine too if
-# the first was a HIT: the entry expired in between. After a MISS, EXPIRED or
-# REVALIDATED they mean the edge TTL is near zero and every request reaches
-# the origin; STALE means Cloudflare couldn't reach the origin.)
+# the first was a HIT: the entry expired in between. STALE otherwise means
+# Cloudflare couldn't reach the origin; UPDATING/EXPIRED/REVALIDATED after a
+# MISS, EXPIRED or REVALIDATED mean the edge TTL is near zero and every
+# request reaches the origin, and after an UPDATING the refresh may just be
+# slow: run it again.)
 
 # A new query string is served from the same edge entry
 curl -sI "https://avoinvaalikone.fi/api/question-sets?x=$(date +%s)$$" | grep cf-cache-status

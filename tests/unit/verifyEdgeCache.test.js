@@ -11,9 +11,10 @@
 // "path" (query string ignored). STUB_SEQ, e.g. "HIT EXPIRED", overrides
 // that for requests without a query string: the n-th request to a path
 // answers the n-th status (an entry that expires between the two requests,
-// or a zero edge TTL; HTTP_<code> answers that status, NO_RESPONSE fails); those requests don't store their key, so a test using
-// it sets STUB_PROBE too. STUB_PROBE makes the query-string probe answer a
-// fixed CF-Cache-Status, or one of the shapes below. STUB_STYLE=http1
+// or a zero edge TTL; HTTP_<code> answers that status, NO_RESPONSE fails).
+// Those requests don't store their key, so a test using it sets STUB_PROBE
+// too. STUB_PROBE makes the query-string probe answer a fixed
+// CF-Cache-Status, or one of the shapes below. STUB_STYLE=http1
 // answers like an HTTP/1.1 server: capitalised header name, lowercase value.
 // STUB_HANG=all plays a connection that never answers (a stuck TLS handshake,
 // a black-holed route): a curl given --max-time/-m "waits" that long and
@@ -254,6 +255,7 @@ test.each([
   ["MISS", "STALE", /served .*\/api\/question-sets STALE: .*couldn't reach the origin/],
   ["UPDATING", "UPDATING", /still being refreshed .*origin may be slow/],
   ["UPDATING", "EXPIRED", /still being refreshed .*origin may be slow/],
+  ["UPDATING", "REVALIDATED", /still being refreshed .*origin may be slow/],
   ["HTTP_502", "EXPIRED", /first request to .*\/api\/question-sets got HTTP_502, so the second \(EXPIRED\) couldn't show/],
   ["NO_RESPONSE", "REVALIDATED", /first request to .*got NO_RESPONSE, so the second \(REVALIDATED\) couldn't show/],
   ["STALE", "EXPIRED", /first request to .*got STALE, so the second \(EXPIRED\) couldn't show/],

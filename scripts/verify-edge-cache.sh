@@ -95,7 +95,7 @@ check_cached() {
       STALE:*)
         echo "FAIL: the edge served $url STALE: its entry has expired and Cloudflare couldn't reach the origin to refresh it. Check the origin (backend, Caddy, nginx), then run the script again." >&2 ;;
       *:MISS|*:EXPIRED|*:REVALIDATED)
-        echo "FAIL: the second request to $url found the entry already expired ($second) 2 s after the first ($first) stored it: the edge keeps it for almost no time, so every request reaches the origin. Check the Cache Rule's Edge TTL (\"respect origin\") and the origin's Cache-Control s-maxage (docs/scaling.md)." >&2 ;;
+        echo "FAIL: the second request to $url found the entry already expired ($second) 2 s after the first ($first) stored or refreshed it: the edge keeps it for almost no time, so every request reaches the origin. Check the Cache Rule's Edge TTL (\"respect origin\") and the origin's Cache-Control s-maxage (docs/scaling.md)." >&2 ;;
       *:UPDATING)
         echo "FAIL: $url was still being refreshed 2 s after the first request ($first, then $second): the origin may be slow to answer, or the edge TTL near zero. Run the script again; if it keeps failing, check the origin's response time and the Cache Rule's Edge TTL." >&2 ;;
       *)
