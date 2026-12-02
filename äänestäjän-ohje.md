@@ -104,7 +104,7 @@ Jos ehdokkaalla on esittelyteksti tai profiilikuva, kortin vieressä näkyy **Pr
 
 ## Aloita alusta
 
-Tulosten alapuolella on **Aloita alusta** -nappi. Se tyhjentää vastauksesi ja vie sinut takaisin aiheiden valintaan. Tallennetut vastaukset poistetaan myös selaimen muistista.
+Tulosten alapuolella on **Aloita alusta** -nappi. Se tyhjentää vastauksesi ja vie sinut takaisin aiheiden valintaan, jossa kaikki kysymyssarjat ovat taas valittuina ja tutkimukseen osallistuminen oletusasetuksessaan. Tallennetut vastaukset poistetaan myös selaimen muistista.
 
 ---
 

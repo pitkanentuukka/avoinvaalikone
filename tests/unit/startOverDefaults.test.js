@@ -16,7 +16,7 @@ function startOver({ approvedSets }) {
   if (start < 0) throw new Error("startOver not found");
   const end = VOTER.indexOf("\n  }\n", start) + "\n  }".length;
   const state = { cleared: false };
-  const keys = ["Step", "VoterAnswers", "Weights", "Constituency", "ExpandedCandidate", "Results", "CandidateDetails", "IncludeInResearch", "SelectedSetIds", "CurrentQ", "Error", "QuestionCount"];
+  const keys = ["Step", "VoterAnswers", "Weights", "Constituency", "ExpandedCandidate", "Results", "CandidateDetails", "IncludeInResearch", "SelectedSetIds", "CurrentQ", "Error", "ProfileCandidate"];
   const deps = {
     approvedSets,
     clearSavedAnswers: () => { state.cleared = true; },
@@ -35,6 +35,14 @@ test("start over includes the next voter in research again", () => {
 test("start over selects every set again", () => {
   const state = startOver({ approvedSets: SETS });
   expect(state.SelectedSetIds).toEqual(new Set(["s1", "s2", "s3"]));
+});
+
+// Review round 1: an open candidate profile (the modal doesn't trap focus,
+// so its page's buttons stay reachable) would pop up again for the next
+// voter once they reach results.
+test("start over closes the candidate profile and resets the quiz position", () => {
+  const state = startOver({ approvedSets: SETS });
+  expect(state).toMatchObject({ ProfileCandidate: null, CurrentQ: 0, Error: null });
 });
 
 test("start over still clears the answers, weights, constituency and results", () => {

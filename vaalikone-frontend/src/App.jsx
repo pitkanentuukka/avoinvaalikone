@@ -2160,6 +2160,7 @@ function VoterView() {
     setCurrentQ(0);
     setError(null);
     setExpandedCandidate(null);
+    setProfileCandidate(null);
     setResults([]);
     setCandidateDetails({});
     setStep("select");

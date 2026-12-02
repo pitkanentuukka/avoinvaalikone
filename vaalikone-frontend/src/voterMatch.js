@@ -15,9 +15,9 @@
 // Anything changed gets a new session; under the old id the server would keep
 // the old answers. (Changes that don't change the meaning, such as clicking
 // the already-highlighted default weight, also count as changed: a new
-// session is the safe side.) After a success there is no previous: Start
-// over keeps the sets and the research choice, so the next voter on a shared
-// computer may send the same payload, and must be a session of their own.
+// session is the safe side.) After a success there is no previous: the next
+// voter on a shared computer, starting over from the defaults, may answer the
+// same way and send the same payload, and must be a session of their own.
 // A changed submission can't take back an earlier attempt the server did
 // store (say the voter opts out of research after a lost response): the
 // server never deletes research rows.
