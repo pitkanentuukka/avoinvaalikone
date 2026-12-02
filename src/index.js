@@ -7,7 +7,7 @@ const helmet = require("helmet");
 const morgan = require("morgan");
 
 const { redactTokens } = require("./redactTokens");
-const { noStore } = require("./middleware/cacheControl");
+const { noStore, noStoreOnError } = require("./middleware/cacheControl");
 const { isAdminRequest } = require("./middleware/auth");
 const redisStore = require("./middleware/rateLimitStore");
 const { failOpenLimiter, limitFromEnv } = require("./middleware/rateLimiter");
@@ -38,6 +38,10 @@ app.use(helmet({
     preload: true,
   },
 }));
+
+// Any response with status >= 400 is marked no-store when its headers go out,
+// overriding publicCache() on failed public reads (issue #176).
+app.use(noStoreOnError);
 
 // ─── Rate Limiters ───
 

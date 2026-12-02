@@ -288,9 +288,16 @@ addresses is bounded by neither; for that, rely on Cloudflare's DDoS and bot
 protection. Each candidate-page request that gets past both caches costs the
 database one or two primary-key lookups.
 
-**Safety:** The rule only caches responses where the origin sends
-`Cache-Control: public, s-maxage=...`. Party-token and admin routes send
-`no-store`, and POST requests are never cached by Cloudflare.
+**Safety:** With Edge TTL "respect origin", Cloudflare follows the origin's
+`Cache-Control`, and caches a response that has none at its default TTL for
+that status (a 404 for a few minutes, for example). So the backend never
+leaves an eligible response without one: successful public reads send
+`public, s-maxage=...`; party-token and admin routes send `no-store`; and
+every error response (status 400 and above, including the terminal 404 and
+the error handler's 500) is marked `no-store` when its headers are written
+(`noStoreOnError` in `src/middleware/cacheControl.js`), so a failed read is
+never served to other visitors from the edge. POST requests are never cached
+by Cloudflare.
 
 ### 4. Verify edge caching
 
