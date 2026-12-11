@@ -2147,6 +2147,25 @@ function VoterView() {
     setStep("weight");
   }
 
+  // Every choice back to its default (#188), not only the answers: on a
+  // shared computer the next voter must not start from the previous one's
+  // research opt-out or set selection.
+  function startOver() {
+    clearSavedAnswers();
+    setVoterAnswers({});
+    setWeights({});
+    setConstituency("");
+    setIncludeInResearch(true);
+    setSelectedSetIds(new Set(approvedSets.map((s) => s.id)));
+    setCurrentQ(0);
+    setError(null);
+    setExpandedCandidate(null);
+    setProfileCandidate(null);
+    setResults([]);
+    setCandidateDetails({});
+    setStep("select");
+  }
+
   if (step === "loading" || step === "loading-results") return <LoadingState text={step === "loading-results" ? t.voterCalculating : t.loading} />;
 
   // The match failed even after the API client's own retry. Answers, weights,
@@ -2445,7 +2464,7 @@ function VoterView() {
         );
       })}
       <div style={{ marginTop: "24px" }}>
-        <Button variant="ghost" onClick={() => { clearSavedAnswers(); setStep("select"); setVoterAnswers({}); setWeights({}); setConstituency(""); setExpandedCandidate(null); setResults([]); setCandidateDetails({}); }}>{t.voterStartOver}</Button>
+        <Button variant="ghost" onClick={startOver}>{t.voterStartOver}</Button>
       </div>
       {profileCandidate && (
         <CandidateProfile candidate={profileCandidate} onClose={() => setProfileCandidate(null)} activeQuestions={activeQuestions} voterAnswers={voterAnswers} />

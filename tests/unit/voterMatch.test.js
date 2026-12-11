@@ -209,9 +209,9 @@ describe("the voter view's match handlers", () => {
     expect(state.Error).toBeNull();
   });
 
-  // Start over keeps the selected sets and the research choice, so the next
-  // voter on a shared computer can send an identical payload; it must be a
-  // session of its own, or the server keeps only the first.
+  // The next voter on a shared computer, starting over from the defaults,
+  // can send an identical payload; it must be a session of its own, or the
+  // server keeps only the first.
   test("after a successful match, the next submission is a new session even if identical", async () => {
     const { handlers, fetch } = voterHandlers([
       jsonResponse(200, { results: [], question_count: 2 }),
