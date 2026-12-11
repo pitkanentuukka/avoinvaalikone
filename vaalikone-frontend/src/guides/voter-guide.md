@@ -79,6 +79,8 @@ Jokaiselle kysymykselle voi asettaa painon:
 
 Jos et halua painottaa, klikkaa **Ohita painotus** — kaikki kysymykset vaikuttavat tuloksiin yhtä paljon.
 
+Haluatko vielä muuttaa vastauksia? **← Takaisin kysymyksiin** vie viimeiseen kysymykseen, ja **Vaihda kysymyssarjoja tai vaalipiiriä** kysymyssarjojen valintaan. Vastauksesi ja painotuksesi säilyvät.
+
 ---
 
 ## Vaihe 5 — Tulokset
