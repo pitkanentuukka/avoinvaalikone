@@ -426,6 +426,31 @@ describe("POST /api/candidates/register/:registrationToken", () => {
     expect(db.query.mock.calls[2][1][1]).toBe(stored); // INSERT
   });
 
+  // The registration identity compares lower(btrim(name)), which keeps
+  // interior spaces: collapsing them would miss an existing sign-up and
+  // create a duplicate instead of re-sending its link.
+  test("spaces inside a name are kept as typed", async () => {
+    regParty();
+    db.query.mockResolvedValueOnce({ rows: [] });
+    db.query.mockResolvedValueOnce({ rows: [{ id: CANDIDATE_ID, ...PROFILE, token: CANDIDATE_TOKEN }] });
+
+    const res = await request(app).post(url).send({ ...PROFILE, name: "Matti  Meikäläinen" });
+    expect(res.status).toBe(201);
+    expect(db.query.mock.calls[1][1][1]).toBe("Matti  Meikäläinen");
+  });
+
+  test.each([
+    ["soft hyphens", "\u00ad\u00ad"],
+    ["a word joiner and Hangul fillers", "\u2060\u3164\u115f\u1160\uffa0"],
+    ["Mongolian vowel separators and interlinear annotation", "\u180e\ufff9\ufffb"],
+    ["tag characters", "\u{e0041}\u{e0042}"],
+  ])("a name of invisible %s only → 400", async (_, name) => {
+    regParty();
+    const res = await request(app).post(url).send({ ...PROFILE, name });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/nimi vaaditaan/i);
+  });
+
   test("zero-width joiners, which some scripts and emoji need, are kept", async () => {
     regParty();
     db.query.mockResolvedValueOnce({ rows: [] });

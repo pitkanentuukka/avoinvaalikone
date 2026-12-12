@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const db = require("./db/pool");
+const { normalizeEmail } = require("./middleware/validation");
 
 // How many emails a sign-up may trigger to one address in a day (a new
 // registration, or a repeat one re-sending the existing link). A registration
@@ -10,11 +11,15 @@ const db = require("./db/pool");
 // the party secretary or the admin don't count and aren't limited.
 const SIGNUP_EMAILS_PER_ADDRESS_PER_DAY = 10;
 
-// The mailbox an address reaches: lower-cased, without a +tag, which most
-// providers ignore, so that tags don't give the same person a fresh limit.
+// The mailbox an address reaches: normalizeEmail's form (lower case, ASCII
+// domain) without a +tag, which most providers ignore, so that neither gives
+// the same person a fresh limit. An address stored before the stricter check
+// falls back to its trimmed, lower-cased form.
 function recipientHash(email) {
-  const [local, domain] = email.trim().toLowerCase().split("@");
-  const mailbox = `${local.split("+")[0] || local}@${domain}`;
+  const normal = normalizeEmail(email.trim()) || email.trim().toLowerCase();
+  const at = normal.lastIndexOf("@");
+  const local = normal.slice(0, at);
+  const mailbox = `${local.split("+")[0] || local}${normal.slice(at)}`;
   return crypto.createHash("sha256").update(mailbox).digest("hex");
 }
 

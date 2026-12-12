@@ -50,17 +50,20 @@ const EMAIL_CHANGED_ERROR =
 const IDENTITY_CONFLICT_ERROR = "Puolueessasi on jo ehdokas tällä nimellä ja sähköpostiosoitteella";
 
 // A name is one line wherever it is shown. Line breaks, tabs, other control
-// characters and Unicode line separators become a space; bidi controls,
-// direction marks and zero-width spaces, which can make a name display as
-// other text, are dropped. Zero-width joiners stay: some scripts and emoji
-// need them. Cleaned rather than refused, so that a name stored before this
-// rule can still be saved: the profile is sent with every answer save.
+// characters and Unicode line separators become a space. Invisible format
+// characters (bidi controls, direction marks, zero-width spaces, soft
+// hyphens, tags) and blank fillers are dropped, as they can make a name
+// display as other text or as nothing; zero-width joiners stay, since some
+// scripts and emoji need them. Ordinary spaces are kept as typed: the
+// registration identity compares lower(btrim(name)), so collapsing them
+// would miss an existing sign-up. Cleaned rather than refused, so that a
+// name stored before this rule can still be saved: the profile is sent with
+// every answer save.
 function cleanName(name) {
   if (typeof name !== "string") return name;
   return name
     .replace(/[\p{Cc}\u2028\u2029]+/gu, " ")
-    .replace(/[\u061C\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
-    .replace(/ {2,}/g, " ");
+    .replace(/[[\p{Cf}\u115F\u1160\u3164\uFFA0]--[\u200C\u200D]]/gv, "");
 }
 
 // The profile fields with the name cleaned (cleanName); validate and store

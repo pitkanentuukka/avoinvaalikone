@@ -65,6 +65,19 @@ test("an address with a +tag counts as the same mailbox", async () => {
   expect(upsert()[1]).toEqual([expected]);
 });
 
+test("an internationalised domain counts the same in either form", async () => {
+  db.query.mockImplementation(async (sql) =>
+    (/INSERT INTO signup_email_quota/.test(sql) ? { rows: [{ sent: 1 }] } : { rows: [] }));
+
+  await takeSignupEmailQuota("matti@äänekoski.fi");
+  await takeSignupEmailQuota("Matti@XN--NEKOSKI-4WAA.FI");
+
+  const hashes = db.query.mock.calls.filter(([sql]) => /INSERT INTO signup_email_quota/.test(sql)).map(([, p]) => p[0]);
+  expect(hashes).toHaveLength(2);
+  expect(hashes[0]).toBe(hashes[1]);
+  expect(hashes[0]).toBe(crypto.createHash("sha256").update("matti@xn--nekoski-4waa.fi").digest("hex"));
+});
+
 test("rows older than a day are pruned", async () => {
   db.query.mockImplementation(async (sql) =>
     (/INSERT INTO signup_email_quota/.test(sql) ? { rows: [{ sent: 1 }] } : { rows: [] }));
