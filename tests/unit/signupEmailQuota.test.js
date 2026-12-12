@@ -78,6 +78,17 @@ test("an internationalised domain counts the same in either form", async () => {
   expect(hashes[0]).toBe(crypto.createHash("sha256").update("matti@xn--nekoski-4waa.fi").digest("hex"));
 });
 
+// A recovery uses the stored address, which predates the stricter check.
+test("a stored address the check now refuses is counted by its lower-cased form", async () => {
+  db.query.mockImplementation(async (sql) =>
+    (/INSERT INTO signup_email_quota/.test(sql) ? { rows: [{ sent: 1 }] } : { rows: [] }));
+
+  await expect(takeSignupEmailQuota(" Eeva@Example.fi; ")).resolves.toBe(true);
+
+  const expected = crypto.createHash("sha256").update("eeva@example.fi;").digest("hex");
+  expect(upsert()[1]).toEqual([expected]);
+});
+
 test("rows older than a day are pruned", async () => {
   db.query.mockImplementation(async (sql) =>
     (/INSERT INTO signup_email_quota/.test(sql) ? { rows: [{ sent: 1 }] } : { rows: [] }));

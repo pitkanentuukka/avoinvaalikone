@@ -156,6 +156,8 @@ describe("isValidEmail", () => {
     ["its ASCII form", "matti@xn--nekoski-4waa.fi"],
     ["upper case", "Matti@Example.FI"],
     ["a hyphenated subdomain", "matti@posti.oma-kunta.fi"],
+    ["a decomposed internationalised domain", "matti@a\u0308a\u0308nekoski.fi"],
+    ["digits in the domain", "matti@123kauppa.fi"],
   ])("%s is a plain address", (_, value) => {
     expect(isValidEmail(value)).toBe(true);
   });
@@ -183,6 +185,8 @@ describe("isValidEmail", () => {
     ["underscore in the domain", "eeva@ex_ample.fi"],
     ["bidi override in the local part", "ee\u202eva@example.fi"],
     ["zero-width space in the local part", "ee\u200bva@example.fi"],
+    ["an IP address as the domain", "eeva@1.2.3.4"],
+    ["an all-digit top-level label", "eeva@example.123"],
   ])("%s returns false", (_, value) => {
     expect(isValidEmail(value)).toBe(false);
   });

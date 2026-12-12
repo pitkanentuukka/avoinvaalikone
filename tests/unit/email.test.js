@@ -89,6 +89,8 @@ describe("candidate emails don't quote the candidate's name", () => {
     expect(text).not.toContain("huijaus");
     expect(subject).not.toContain("huijaus");
     expect(text).toContain("https://vaalikone.fi/?candidateToken=t1");
+    // Anyone with a registration link can give someone else's address.
+    expect(text).toMatch(/Jos et ole ilmoittautunut ehdokkaaksi/);
   });
 
   test("new questions", async () => {

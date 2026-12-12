@@ -408,6 +408,8 @@ async function sendCandidateLinkEmail(candidate, partyName, frontendBaseUrl) {
       "Säilytä linkki itselläsi äläkä jaa sitä: kuka tahansa linkin haltija voi muuttaa vastauksiasi.",
       "Jos linkki katoaa, puolueesi yhteyshenkilö voi lähettää sen uudelleen.",
       "Jos olet saanut useamman linkin, käytä uusinta: linkki on voitu vaihtaa, jolloin vanhemmat eivät enää toimi.",
+      "",
+      "Jos et ole ilmoittautunut ehdokkaaksi, joku on antanut osoitteesi ilman lupaasi. Voit jättää tämän viestin huomiotta.",
     ].join("\n"),
   }, { candidateId: candidate.id });
 }

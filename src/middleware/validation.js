@@ -11,8 +11,9 @@ const UUID_REGEX  = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 // and format characters (bidi overrides, zero-width spaces) would display
 // the address as other text.
 const EMAIL_LOCAL_REGEX = new RegExp(String.raw`^[^\s@<>()[\]\\,;:"\p{Cc}\p{Cf}]+$`, "u");
-// Letters, digits and hyphens, at least two labels, no trailing dot.
-const ASCII_DOMAIN_REGEX = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+// Letters, digits and hyphens, at least two labels, no trailing dot, and a
+// top-level label that isn't all digits (that would be an IP address).
+const ASCII_DOMAIN_REGEX = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?![0-9]+$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
 /**
  * Validate if a string is a valid UUID v4
@@ -64,7 +65,8 @@ function normalizeEmail(value) {
   const lower = domain.toLowerCase();
   const ascii = domainToASCII(lower);
   if (!ascii || !ASCII_DOMAIN_REGEX.test(ascii)) return null;
-  if (ascii !== lower && domainToUnicode(ascii) !== lower) return null;
+  // NFC: a decomposed ä is the same character, and maps the same way.
+  if (ascii !== lower && domainToUnicode(ascii) !== lower.normalize('NFC')) return null;
   return `${local.toLowerCase()}@${ascii}`;
 }
 

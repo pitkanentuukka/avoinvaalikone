@@ -444,6 +444,8 @@ describe("POST /api/candidates/register/:registrationToken", () => {
     ["a word joiner and Hangul fillers", "\u2060\u3164\u115f\u1160\uffa0"],
     ["Mongolian vowel separators and interlinear annotation", "\u180e\ufff9\ufffb"],
     ["tag characters", "\u{e0041}\u{e0042}"],
+    ["zero-width joiners", "\u200c\u200d"],
+    ["braille blanks and a combining grapheme joiner", "\u2800\u034f"],
   ])("a name of invisible %s only → 400", async (_, name) => {
     regParty();
     const res = await request(app).post(url).send({ ...PROFILE, name });

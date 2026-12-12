@@ -75,7 +75,9 @@ const profileFields = (body) => ({ ...body, name: cleanName(body.name) });
  * profile updates. Returns a Finnish error message, or null if valid.
  */
 function profileError({ name, photoUrl, bio, email, constituency }) {
-  if (typeof name !== "string" || !name.trim()) {
+  // At least one letter or digit: joiners and blank characters that cleanName
+  // keeps would otherwise show voters an empty name.
+  if (typeof name !== "string" || !/[\p{L}\p{N}]/u.test(name)) {
     return "Ehdokkaan nimi vaaditaan";
   }
   if (!isValidLength(name, 255)) {
