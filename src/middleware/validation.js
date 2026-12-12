@@ -3,7 +3,12 @@
  */
 
 const UUID_REGEX  = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// A plain address only. Mail libraries read <>, (), quotes, commas, colons,
+// semicolons, brackets and backslashes as display names, comments, groups or
+// several addresses, which would put free text in the To: header and let one
+// mailbox be written in endless forms.
+const EMAIL_CHAR = String.raw`[^\s@<>()[\]\\,;:"\p{Cc}]`;
+const EMAIL_REGEX = new RegExp(`^${EMAIL_CHAR}+@${EMAIL_CHAR}+\\.${EMAIL_CHAR}+$`, "u");
 
 /**
  * Validate if a string is a valid UUID v4

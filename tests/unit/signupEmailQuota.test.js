@@ -54,6 +54,17 @@ test("stores a hash of the normalised address, never the address", async () => {
   }
 });
 
+// Plus-addressing reaches the same mailbox, so it mustn't give a fresh limit.
+test("an address with a +tag counts as the same mailbox", async () => {
+  db.query.mockImplementation(async (sql) =>
+    (/INSERT INTO signup_email_quota/.test(sql) ? { rows: [{ sent: 1 }] } : { rows: [] }));
+
+  await takeSignupEmailQuota("Eeva+vaalit2027@Example.fi");
+
+  const expected = crypto.createHash("sha256").update("eeva@example.fi").digest("hex");
+  expect(upsert()[1]).toEqual([expected]);
+});
+
 test("rows older than a day are pruned", async () => {
   db.query.mockImplementation(async (sql) =>
     (/INSERT INTO signup_email_quota/.test(sql) ? { rows: [{ sent: 1 }] } : { rows: [] }));

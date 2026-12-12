@@ -177,6 +177,8 @@ describe("POST /api/candidates/party/:partyToken/candidates/:id/send-link", () =
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ sent: true });
     expect(sendCandidateLinkEmail).toHaveBeenCalledWith(candidate, PARTY.name, expect.any(String));
+    // Only sign-ups count toward an address's daily limit.
+    expect(takeSignupEmailQuota).not.toHaveBeenCalled();
   });
 });
 
@@ -211,6 +213,7 @@ describe("POST /api/candidates/party/:partyToken/candidates/:id/token", () => {
     expect(sendCandidateLinkEmail).toHaveBeenCalledWith(
       { ...candidate, token: NEW_TOKEN }, PARTY.name, expect.any(String)
     );
+    expect(takeSignupEmailQuota).not.toHaveBeenCalled();
   });
 
   test("candidate of another party → 404, nothing rotated", async () => {
@@ -365,11 +368,8 @@ describe("POST /api/candidates/register/:registrationToken", () => {
     ["invalid photoUrl", { ...PROFILE, photoUrl: "javascript:alert(1)" }, /virheellinen/i],
     ["bio too long", { ...PROFILE, bio: "a".repeat(1001) }, /liian pitkä/i],
     ["non-string name", { ...PROFILE, name: ["x"] }, /nimi vaaditaan/i],
-    ["line break in name", { ...PROFILE, name: "Eeva\n\nVahvista tilisi: https://huijaus.example" }, /ohjausmerkkejä/i],
-    ["carriage return in name", { ...PROFILE, name: "Eeva\rEhdokas" }, /ohjausmerkkejä/i],
-    ["tab in name", { ...PROFILE, name: "Eeva\tEhdokas" }, /ohjausmerkkejä/i],
-    ["Unicode line separator in name", { ...PROFILE, name: "Eeva\u2028Ehdokas" }, /ohjausmerkkejä/i],
-    ["bidi override in name", { ...PROFILE, name: "Eeva \u202eskaodhE" }, /ohjausmerkkejä/i],
+    ["name of control characters only", { ...PROFILE, name: "\n\t\u202e" }, /nimi vaaditaan/i],
+    ["email with a display name", { ...PROFILE, email: "Tilisi on lukittu<eeva@example.fi>" }, /virheellinen/i],
   ])("%s → 400", async (_, body, msg) => {
     regParty();
     const res = await request(app).post(url).send(body);
@@ -404,6 +404,37 @@ describe("POST /api/candidates/register/:registrationToken", () => {
     expect(res.status).toBe(201);
     expect(takeSignupEmailQuota).toHaveBeenCalledWith(PROFILE.email);
     expect(sendCandidateLinkEmail).toHaveBeenCalledTimes(1);
+  });
+
+  // A name is one line wherever it is shown. Cleaned rather than refused, so
+  // that a name stored before the rule can still be saved unchanged.
+  test.each([
+    ["line breaks", "Eeva\n\nEhdokas", "Eeva Ehdokas"],
+    ["a carriage return", "Eeva\r\nEhdokas", "Eeva Ehdokas"],
+    ["a tab", "Eeva\tEhdokas", "Eeva Ehdokas"],
+    ["a Unicode line separator", "Eeva\u2028Ehdokas", "Eeva Ehdokas"],
+    ["a bidi override", "Eeva \u202eEhdokas\u202c", "Eeva Ehdokas"],
+    ["direction and zero-width marks", "\ufeff\u200eEeva\u200b Ehdokas\u200f\u061c", "Eeva Ehdokas"],
+  ])("a name with %s is stored as one clean line", async (_, name, stored) => {
+    regParty();
+    db.query.mockResolvedValueOnce({ rows: [] });
+    db.query.mockResolvedValueOnce({ rows: [{ id: CANDIDATE_ID, ...PROFILE, name: stored, token: CANDIDATE_TOKEN }] });
+
+    const res = await request(app).post(url).send({ ...PROFILE, name });
+    expect(res.status).toBe(201);
+    expect(db.query.mock.calls[1][1][1]).toBe(stored); // duplicate check
+    expect(db.query.mock.calls[2][1][1]).toBe(stored); // INSERT
+  });
+
+  test("zero-width joiners, which some scripts and emoji need, are kept", async () => {
+    regParty();
+    db.query.mockResolvedValueOnce({ rows: [] });
+    db.query.mockResolvedValueOnce({ rows: [{ id: CANDIDATE_ID, ...PROFILE, token: CANDIDATE_TOKEN }] });
+
+    const name = "Eeva \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645";
+    const res = await request(app).post(url).send({ ...PROFILE, name });
+    expect(res.status).toBe(201);
+    expect(db.query.mock.calls[2][1][1]).toBe(name);
   });
 
   test("a name with accents, a hyphen and an apostrophe is accepted", async () => {
@@ -450,6 +481,7 @@ describe("POST /api/candidates/register/:registrationToken", () => {
   });
 
   test("same name + email again with the address's limit used up → 409, nothing sent, ask the party", async () => {
+    process.env.SMTP_HOST = "smtp.example.fi";
     const existing = { id: CANDIDATE_ID, name: PROFILE.name, email: PROFILE.email, token: CANDIDATE_TOKEN };
     takeSignupEmailQuota.mockResolvedValue(false);
     const spy = jest.spyOn(console, "warn").mockImplementation(() => {});
@@ -466,7 +498,20 @@ describe("POST /api/candidates/register/:registrationToken", () => {
     spy.mockRestore();
   });
 
+  test("same name + email again without SMTP → 409, the address's limit untouched", async () => {
+    const existing = { id: CANDIDATE_ID, name: PROFILE.name, email: PROFILE.email, token: CANDIDATE_TOKEN };
+    regParty();
+    db.query.mockResolvedValueOnce({ rows: [existing] });
+
+    const res = await request(app).post(url).send(PROFILE);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/yhteyshenkilö/i);
+    expect(takeSignupEmailQuota).not.toHaveBeenCalled();
+    expect(sendCandidateLinkEmail).not.toHaveBeenCalled();
+  });
+
   test("same name + email again → 409, existing link re-sent, no duplicate", async () => {
+    process.env.SMTP_HOST = "smtp.example.fi";
     const existing = { id: CANDIDATE_ID, name: PROFILE.name, email: PROFILE.email, token: CANDIDATE_TOKEN };
     regParty();
     db.query.mockResolvedValueOnce({ rows: [existing] });
@@ -477,10 +522,14 @@ describe("POST /api/candidates/register/:registrationToken", () => {
     expect(res.body.error).toMatch(/lähetimme/i);
     expect(res.body).not.toHaveProperty("token");
     expect(sendCandidateLinkEmail).toHaveBeenCalledWith(existing, PARTY.name, expect.any(String));
+    expect(takeSignupEmailQuota).toHaveBeenCalledWith(PROFILE.email);
+    expect(takeSignupEmailQuota.mock.invocationCallOrder[0])
+      .toBeLessThan(sendCandidateLinkEmail.mock.invocationCallOrder[0]);
     expect(db.query).toHaveBeenCalledTimes(2); // no INSERT
   });
 
   test("lost a race with an overlapping sign-up → 409 recovery for that candidate, no token", async () => {
+    process.env.SMTP_HOST = "smtp.example.fi";
     const existing = { id: CANDIDATE_ID, name: PROFILE.name, email: PROFILE.email, token: CANDIDATE_TOKEN };
     regParty();
     db.query.mockResolvedValueOnce({ rows: [] }); // duplicate check passes
@@ -567,11 +616,21 @@ describe("PUT /api/candidates/me/:candidateToken", () => {
     expect(res.body.error).toMatch(/liian pitkä/i);
   });
 
-  test("line break in name → 400", async () => {
+  // A name stored before control characters were cleaned must not block
+  // saving answers: the profile is sent with every save.
+  test("a name with a tab or bidi mark is saved as one clean line", async () => {
     db.query.mockResolvedValueOnce({ rows: [CANDIDATE_AUTH] });
-    const res = await request(app).put(url).send({ ...PROFILE, name: "Eeva\nEhdokas" });
+    db.query.mockResolvedValueOnce({ rows: [{ id: CANDIDATE_ID, ...PROFILE }] });
+    const res = await request(app).put(url).send({ ...PROFILE, name: "\u202aEeva\tEhdokas\u202c" });
+    expect(res.status).toBe(200);
+    expect(db.query.mock.calls[1][1][0]).toBe("Eeva Ehdokas");
+  });
+
+  test("email with a display name → 400", async () => {
+    db.query.mockResolvedValueOnce({ rows: [CANDIDATE_AUTH] });
+    const res = await request(app).put(url).send({ ...PROFILE, email: "Huijaus<eeva@example.fi>" });
     expect(res.status).toBe(400);
-    expect(res.body.error).toMatch(/ohjausmerkkejä/i);
+    expect(res.body.error).toMatch(/virheellinen/i);
     expect(db.query).toHaveBeenCalledTimes(1);
   });
 

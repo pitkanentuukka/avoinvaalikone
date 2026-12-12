@@ -3,7 +3,8 @@
 -- link is shared with a whole party, so without a limit it can be used to
 -- mail the same address over and over.
 --
--- Keyed by the SHA-256 of the trimmed, lower-cased address, so the address
+-- Keyed by the SHA-256 of the trimmed, lower-cased address without its
+-- +tag, so the address
 -- itself isn't stored here, and rows older than a day are pruned on each use
 -- (src/signupEmailQuota.js).
 

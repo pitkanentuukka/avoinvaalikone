@@ -10,8 +10,12 @@ const db = require("./db/pool");
 // the party secretary or the admin don't count and aren't limited.
 const SIGNUP_EMAILS_PER_ADDRESS_PER_DAY = 10;
 
+// The mailbox an address reaches: lower-cased, without a +tag, which most
+// providers ignore, so that tags don't give the same person a fresh limit.
 function recipientHash(email) {
-  return crypto.createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+  const [local, domain] = email.trim().toLowerCase().split("@");
+  const mailbox = `${local.split("+")[0] || local}@${domain}`;
+  return crypto.createHash("sha256").update(mailbox).digest("hex");
 }
 
 // Counts one email to this address and resolves true if it is within the

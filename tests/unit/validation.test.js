@@ -146,6 +146,27 @@ describe("isValidEmail", () => {
   test("null returns false", () => {
     expect(isValidEmail(null)).toBe(false);
   });
+
+  test("plus-addressing is a plain address", () => {
+    expect(isValidEmail("eeva+vaalit@example.fi")).toBe(true);
+  });
+
+  // Mail libraries read these as a display name, a comment or several
+  // addresses: the text would go into the To: header, and one mailbox could
+  // be written in endless forms.
+  test.each([
+    ["display name", "Tilisi on lukittu<eeva@example.fi>"],
+    ["display name without a space", "Tilisi_on_lukittu<eeva@example.fi>"],
+    ["comment", "eeva@example.fi(Vieraile_huijaus.example)"],
+    ["quoted local part", '"eeva"@example.fi'],
+    ["two addresses", "eeva@example.fi,ville@example.fi"],
+    ["group syntax", "ryhma:eeva@example.fi;"],
+    ["domain literal", "eeva@[127.0.0.1].fi"],
+    ["backslash", "ee\\va@example.fi"],
+    ["control character", "eeva@example.fi\u0007.fi"],
+  ])("%s returns false", (_, value) => {
+    expect(isValidEmail(value)).toBe(false);
+  });
 });
 
 // ─── validateUUIDArray ────────────────────────────────────────────────────────

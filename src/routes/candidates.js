@@ -49,24 +49,34 @@ const EMAIL_CHANGED_ERROR =
   "Ehdokkaan sähköpostiosoite on muuttunut. Lataa sivu uudelleen ja tarkista osoite ennen kuin vaihdat linkin.";
 const IDENTITY_CONFLICT_ERROR = "Puolueessasi on jo ehdokas tällä nimellä ja sähköpostiosoitteella";
 
+// A name is one line wherever it is shown. Line breaks, tabs, other control
+// characters and Unicode line separators become a space; bidi controls,
+// direction marks and zero-width spaces, which can make a name display as
+// other text, are dropped. Zero-width joiners stay: some scripts and emoji
+// need them. Cleaned rather than refused, so that a name stored before this
+// rule can still be saved: the profile is sent with every answer save.
+function cleanName(name) {
+  if (typeof name !== "string") return name;
+  return name
+    .replace(/[\p{Cc}\u2028\u2029]+/gu, " ")
+    .replace(/[\u061C\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
+    .replace(/ {2,}/g, " ");
+}
+
+// The profile fields with the name cleaned (cleanName); validate and store
+// this, never the raw request body.
+const profileFields = (body) => ({ ...body, name: cleanName(body.name) });
+
 /**
  * Validate the candidate profile fields shared by self-registration and
  * profile updates. Returns a Finnish error message, or null if valid.
  */
-// Line breaks, tabs and other control characters, Unicode line and paragraph
-// separators, and bidi controls that can make a name display as different
-// text. A name is one line wherever it is shown.
-const NAME_CONTROL_CHARS = /[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]/u;
-
 function profileError({ name, photoUrl, bio, email, constituency }) {
   if (typeof name !== "string" || !name.trim()) {
     return "Ehdokkaan nimi vaaditaan";
   }
   if (!isValidLength(name, 255)) {
     return "Ehdokkaan nimi on liian pitkä (maksimi: 255 merkkiä)";
-  }
-  if (NAME_CONTROL_CHARS.test(name)) {
-    return "Ehdokkaan nimessä ei voi olla rivinvaihtoja tai muita ohjausmerkkejä";
   }
   if (typeof constituency !== "string" || !constituency.trim()) {
     return "Vaalipiiri vaaditaan";
@@ -345,7 +355,9 @@ const ALREADY_REGISTERED_ASK_PARTY =
 async function recoverRegistration(res, existing, partyName) {
   let sent = false;
   try {
-    if (await takeSignupEmailQuota(existing.email)) {
+    if (!process.env.SMTP_HOST) {
+      // Nothing to send; don't use up the address's limit.
+    } else if (await takeSignupEmailQuota(existing.email)) {
       await sendCandidateLinkEmail(existing, partyName, frontendBaseUrl());
       sent = true;
     } else {
@@ -365,11 +377,12 @@ async function recoverRegistration(res, existing, partyName) {
 // Returns the candidate's personal token; they are visible to voters at once.
 router.post("/register/:registrationToken", requireRegistrationToken, async (req, res, next) => {
   try {
-    const error = profileError(req.body);
+    const profile = profileFields(req.body);
+    const error = profileError(profile);
     if (error) {
       return res.status(400).json({ error });
     }
-    const { name, photoUrl, bio, email, constituency } = req.body;
+    const { name, photoUrl, bio, email, constituency } = profile;
     const identity = [req.party.id, name.trim(), email.trim()];
 
     // Signing up again with the same name and address is almost always a
@@ -528,11 +541,12 @@ const UPDATE_PROFILE_SQL = `UPDATE candidates
 // leave the profile change stored behind an error. With answers, the
 // response also carries { saved, skipped }.
 router.put("/me/:candidateToken", requireCandidateToken, async (req, res, next) => {
-  const error = profileError(req.body);
+  const profile = profileFields(req.body);
+  const error = profileError(profile);
   if (error) {
     return res.status(400).json({ error });
   }
-  const { name, photoUrl, bio, email, constituency, answers } = req.body;
+  const { name, photoUrl, bio, email, constituency, answers } = profile;
   if (answers != null && (typeof answers !== "object" || Array.isArray(answers))) {
     return res.status(400).json({ error: "Vastaukset ovat virheellisessä muodossa" });
   }
