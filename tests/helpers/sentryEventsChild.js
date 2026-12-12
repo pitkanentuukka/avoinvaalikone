@@ -12,7 +12,9 @@
 
 const http = require("http");
 
-const { questionId, constituency, clientIp, error, candidateToken, partyToken, registrationToken } = JSON.parse(process.argv[2]);
+const {
+  questionId, constituency, clientIp, error, candidateToken, partyToken, registrationToken, adminSecret,
+} = JSON.parse(process.argv[2]);
 
 const Sentry = require("../../src/instrument");
 const app = require("../../src/index");
@@ -23,9 +25,9 @@ let onEvent = () => {};
 const nextEvent = () => new Promise((resolve) => { onEvent = resolve; });
 Sentry.getClient().on("beforeSendEvent", (event) => onEvent(event));
 
-function get(port, path) {
+function get(port, path, headers = {}) {
   return new Promise((resolve, reject) => {
-    http.get({ host: "127.0.0.1", port, path }, (res) => {
+    http.get({ host: "127.0.0.1", port, path, headers }, (res) => {
       res.resume();
       res.on("end", () => resolve(res.statusCode));
     }).on("error", reject);
@@ -86,6 +88,16 @@ async function main() {
     const status = await get(server.address().port, `/api/candidates/${route}/${token}`);
     tokenEvents.push({ route, status, event: await eventSent });
   }
+  // A logged-in admin's request while the database is down: the admin
+  // secret travels in the Authorization header on every admin request.
+  eventSent = nextEvent();
+  const adminStatus = await get(server.address().port, "/api/admin/parties", {
+    Authorization: `Bearer ${adminSecret}`,
+    Cookie: `session=${adminSecret}`,
+    "User-Agent": "sentry-privacy-test",
+  });
+  const adminEvent = await eventSent;
+
   // Express's decode error includes the raw param, without a route prefix.
   const malformedTokenStatuses = [];
   for (const [route, token] of [
@@ -114,7 +126,9 @@ async function main() {
   });
   const scopeEvent = await eventSent;
 
-  return { sentryEnabled: true, status, matchEvent, scopeEvent, tokenEvents, malformedTokenStatuses };
+  return {
+    sentryEnabled: true, status, matchEvent, scopeEvent, tokenEvents, malformedTokenStatuses, adminStatus, adminEvent,
+  };
 }
 
 main().then(
