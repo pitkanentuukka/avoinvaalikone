@@ -1,0 +1,65 @@
+jest.mock("../../src/db/pool");
+
+const crypto = require("crypto");
+const db = require("../../src/db/pool");
+const { takeSignupEmailQuota, SIGNUP_EMAILS_PER_ADDRESS_PER_DAY } = require("../../src/signupEmailQuota");
+
+// Emails that a registration link can trigger (a new sign-up, or a repeat
+// sign-up re-sending the link) are limited per recipient address, so that one
+// link can't be used to mail the same stranger over and over.
+
+const upsert = () => db.query.mock.calls.find(([sql]) => /INSERT INTO signup_email_quota/.test(sql));
+
+beforeEach(() => {
+  db.query.mockReset();
+  db.query.mockResolvedValue({ rows: [] });
+});
+
+test("the limit leaves room for a party office registering several candidates under one address", () => {
+  expect(SIGNUP_EMAILS_PER_ADDRESS_PER_DAY).toBeGreaterThanOrEqual(5);
+  expect(SIGNUP_EMAILS_PER_ADDRESS_PER_DAY).toBeLessThanOrEqual(20);
+});
+
+test.each([
+  [1, true],
+  [SIGNUP_EMAILS_PER_ADDRESS_PER_DAY, true],
+  [SIGNUP_EMAILS_PER_ADDRESS_PER_DAY + 1, false],
+])("the %ith email to an address in a day is allowed: %s", async (count, allowed) => {
+  db.query.mockImplementation(async (sql) =>
+    (/INSERT INTO signup_email_quota/.test(sql) ? { rows: [{ sent: count }] } : { rows: [] }));
+
+  await expect(takeSignupEmailQuota("eeva@example.fi")).resolves.toBe(allowed);
+});
+
+test("counts in one atomic statement, so parallel sign-ups can't all see room", async () => {
+  db.query.mockImplementation(async (sql) =>
+    (/INSERT INTO signup_email_quota/.test(sql) ? { rows: [{ sent: 1 }] } : { rows: [] }));
+
+  await takeSignupEmailQuota("eeva@example.fi");
+
+  expect(upsert()[0]).toMatch(/ON CONFLICT \(recipient_hash\) DO UPDATE/);
+  expect(upsert()[0]).toMatch(/RETURNING sent/);
+});
+
+test("stores a hash of the normalised address, never the address", async () => {
+  db.query.mockImplementation(async (sql) =>
+    (/INSERT INTO signup_email_quota/.test(sql) ? { rows: [{ sent: 1 }] } : { rows: [] }));
+
+  await takeSignupEmailQuota("  Eeva@Example.FI ");
+
+  const expected = crypto.createHash("sha256").update("eeva@example.fi").digest("hex");
+  expect(upsert()[1]).toEqual([expected]);
+  for (const [, params] of db.query.mock.calls) {
+    expect(JSON.stringify(params ?? [])).not.toMatch(/eeva@/i);
+  }
+});
+
+test("rows older than a day are pruned", async () => {
+  db.query.mockImplementation(async (sql) =>
+    (/INSERT INTO signup_email_quota/.test(sql) ? { rows: [{ sent: 1 }] } : { rows: [] }));
+
+  await takeSignupEmailQuota("eeva@example.fi");
+
+  expect(db.query.mock.calls.some(([sql]) =>
+    /DELETE FROM signup_email_quota WHERE window_start < now\(\) - interval '24 hours'/.test(sql))).toBe(true);
+});
