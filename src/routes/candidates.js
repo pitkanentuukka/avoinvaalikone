@@ -9,6 +9,7 @@ const { candidateReads, listReads } = require("../middleware/publicReadLimiter")
 const redisStore = require("../middleware/rateLimitStore");
 const { failOpenLimiter } = require("../middleware/rateLimiter");
 const { sendCandidateLinkEmail } = require("../email");
+const { takeSignupEmailQuota, SIGNUP_EMAILS_PER_ADDRESS_PER_DAY } = require("../signupEmailQuota");
 
 const router = Router();
 
@@ -52,12 +53,20 @@ const IDENTITY_CONFLICT_ERROR = "Puolueessasi on jo ehdokas tällä nimellä ja 
  * Validate the candidate profile fields shared by self-registration and
  * profile updates. Returns a Finnish error message, or null if valid.
  */
+// Line breaks, tabs and other control characters, Unicode line and paragraph
+// separators, and bidi controls that can make a name display as different
+// text. A name is one line wherever it is shown.
+const NAME_CONTROL_CHARS = /[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]/u;
+
 function profileError({ name, photoUrl, bio, email, constituency }) {
   if (typeof name !== "string" || !name.trim()) {
     return "Ehdokkaan nimi vaaditaan";
   }
   if (!isValidLength(name, 255)) {
     return "Ehdokkaan nimi on liian pitkä (maksimi: 255 merkkiä)";
+  }
+  if (NAME_CONTROL_CHARS.test(name)) {
+    return "Ehdokkaan nimessä ei voi olla rivinvaihtoja tai muita ohjausmerkkejä";
   }
   if (typeof constituency !== "string" || !constituency.trim()) {
     return "Vaalipiiri vaaditaan";
@@ -336,8 +345,12 @@ const ALREADY_REGISTERED_ASK_PARTY =
 async function recoverRegistration(res, existing, partyName) {
   let sent = false;
   try {
-    await sendCandidateLinkEmail(existing, partyName, frontendBaseUrl());
-    sent = true;
+    if (await takeSignupEmailQuota(existing.email)) {
+      await sendCandidateLinkEmail(existing, partyName, frontendBaseUrl());
+      sent = true;
+    } else {
+      console.warn(`Ehdokaslinkkiä ei lähetetty uudelleen: osoitteen päiväraja (${SIGNUP_EMAILS_PER_ADDRESS_PER_DAY}) täynnä`);
+    }
   } catch (mailErr) {
     console.error("Ehdokaslinkin lähetys epäonnistui:", mailErr);
   }
@@ -388,11 +401,15 @@ router.post("/register/:registrationToken", requireRegistrationToken, async (req
     }
     res.status(201).json(candidate);
 
-    // The link is also shown on screen, so a failed email isn't fatal.
+    // The link is also shown on screen, so a failed or skipped email isn't
+    // fatal. Each address gets a limited number of sign-up emails a day.
     if (process.env.SMTP_HOST) {
-      sendCandidateLinkEmail(candidate, req.party.name, frontendBaseUrl()).catch((err) =>
-        console.error("Ehdokaslinkin lähetys epäonnistui:", err)
-      );
+      takeSignupEmailQuota(candidate.email)
+        .then((allowed) => {
+          if (allowed) return sendCandidateLinkEmail(candidate, req.party.name, frontendBaseUrl());
+          console.warn(`Ehdokaslinkkiä ei lähetetty: osoitteen päiväraja (${SIGNUP_EMAILS_PER_ADDRESS_PER_DAY}) täynnä`);
+        })
+        .catch((err) => console.error("Ehdokaslinkin lähetys epäonnistui:", err));
     }
   } catch (err) {
     if (err.code === CHECK_VIOLATION) {
