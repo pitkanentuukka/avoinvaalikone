@@ -146,6 +146,19 @@ describeWithDb("concurrent candidate registrations (#151)", () => {
   }
 
   test("two overlapping registrations of the same person create one candidate; the other gets the recovery response", async () => {
+    // The recovery only re-sends with SMTP configured (sendCandidateLinkEmail
+    // is mocked, so nothing is sent).
+    const oldSmtp = process.env.SMTP_HOST;
+    process.env.SMTP_HOST = "smtp.example.fi";
+    try {
+      await overlappingRegistrations();
+    } finally {
+      if (oldSmtp === undefined) delete process.env.SMTP_HOST;
+      else process.env.SMTP_HOST = oldSmtp;
+    }
+  });
+
+  async function overlappingRegistrations() {
     barrierBeforeCandidateInsert(2);
     const url = `/api/candidates/register/${REGISTRATION_TOKEN}`;
     const responses = await Promise.all([
@@ -168,7 +181,10 @@ describeWithDb("concurrent candidate registrations (#151)", () => {
       "Puolue",
       expect.any(String)
     );
-  });
+    // Let the new registration's own send, which runs after its response,
+    // finish before the next test truncates the tables.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
 
   test("a profile update cannot take another candidate's name and address in the same party", async () => {
     const { rows: [, other] } = await ctx.pool.query(

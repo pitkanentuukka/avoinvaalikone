@@ -9,6 +9,7 @@ const { candidateReads, listReads } = require("../middleware/publicReadLimiter")
 const redisStore = require("../middleware/rateLimitStore");
 const { failOpenLimiter } = require("../middleware/rateLimiter");
 const { sendCandidateLinkEmail } = require("../email");
+const { takeSignupEmailQuota, SIGNUP_EMAILS_PER_ADDRESS_PER_DAY } = require("../signupEmailQuota");
 
 const router = Router();
 
@@ -48,12 +49,35 @@ const EMAIL_CHANGED_ERROR =
   "Ehdokkaan sähköpostiosoite on muuttunut. Lataa sivu uudelleen ja tarkista osoite ennen kuin vaihdat linkin.";
 const IDENTITY_CONFLICT_ERROR = "Puolueessasi on jo ehdokas tällä nimellä ja sähköpostiosoitteella";
 
+// A name is one line wherever it is shown. Line breaks, tabs, other control
+// characters and Unicode line separators become a space. Invisible format
+// characters (bidi controls, direction marks, zero-width spaces, soft
+// hyphens, tags) and blank fillers are dropped, as they can make a name
+// display as other text or as nothing; zero-width joiners stay, since some
+// scripts and emoji need them. Ordinary spaces are kept as typed: the
+// registration identity compares lower(btrim(name)), so collapsing them
+// would miss an existing sign-up. Cleaned rather than refused, so that a
+// name stored before this rule can still be saved: the profile is sent with
+// every answer save.
+function cleanName(name) {
+  if (typeof name !== "string") return name;
+  return name
+    .replace(/[\p{Cc}\u2028\u2029]+/gu, " ")
+    .replace(/[[\p{Cf}\u115F\u1160\u3164\uFFA0]--[\u200C\u200D]]/gv, "");
+}
+
+// The profile fields with the name cleaned (cleanName); validate and store
+// this, never the raw request body.
+const profileFields = (body) => ({ ...body, name: cleanName(body.name) });
+
 /**
  * Validate the candidate profile fields shared by self-registration and
  * profile updates. Returns a Finnish error message, or null if valid.
  */
 function profileError({ name, photoUrl, bio, email, constituency }) {
-  if (typeof name !== "string" || !name.trim()) {
+  // At least one letter or digit: joiners and blank characters that cleanName
+  // keeps would otherwise show voters an empty name.
+  if (typeof name !== "string" || !/[\p{L}\p{N}]/u.test(name)) {
     return "Ehdokkaan nimi vaaditaan";
   }
   if (!isValidLength(name, 255)) {
@@ -336,8 +360,14 @@ const ALREADY_REGISTERED_ASK_PARTY =
 async function recoverRegistration(res, existing, partyName) {
   let sent = false;
   try {
-    await sendCandidateLinkEmail(existing, partyName, frontendBaseUrl());
-    sent = true;
+    if (!process.env.SMTP_HOST) {
+      // Nothing to send; don't use up the address's limit.
+    } else if (await takeSignupEmailQuota(existing.email)) {
+      await sendCandidateLinkEmail(existing, partyName, frontendBaseUrl());
+      sent = true;
+    } else {
+      console.warn(`Ehdokaslinkkiä ei lähetetty uudelleen: osoitteen päiväraja (${SIGNUP_EMAILS_PER_ADDRESS_PER_DAY}) täynnä`);
+    }
   } catch (mailErr) {
     console.error("Ehdokaslinkin lähetys epäonnistui:", mailErr);
   }
@@ -352,11 +382,12 @@ async function recoverRegistration(res, existing, partyName) {
 // Returns the candidate's personal token; they are visible to voters at once.
 router.post("/register/:registrationToken", requireRegistrationToken, async (req, res, next) => {
   try {
-    const error = profileError(req.body);
+    const profile = profileFields(req.body);
+    const error = profileError(profile);
     if (error) {
       return res.status(400).json({ error });
     }
-    const { name, photoUrl, bio, email, constituency } = req.body;
+    const { name, photoUrl, bio, email, constituency } = profile;
     const identity = [req.party.id, name.trim(), email.trim()];
 
     // Signing up again with the same name and address is almost always a
@@ -388,11 +419,15 @@ router.post("/register/:registrationToken", requireRegistrationToken, async (req
     }
     res.status(201).json(candidate);
 
-    // The link is also shown on screen, so a failed email isn't fatal.
+    // The link is also shown on screen, so a failed or skipped email isn't
+    // fatal. Each address gets a limited number of sign-up emails a day.
     if (process.env.SMTP_HOST) {
-      sendCandidateLinkEmail(candidate, req.party.name, frontendBaseUrl()).catch((err) =>
-        console.error("Ehdokaslinkin lähetys epäonnistui:", err)
-      );
+      takeSignupEmailQuota(candidate.email)
+        .then((allowed) => {
+          if (allowed) return sendCandidateLinkEmail(candidate, req.party.name, frontendBaseUrl());
+          console.warn(`Ehdokaslinkkiä ei lähetetty: osoitteen päiväraja (${SIGNUP_EMAILS_PER_ADDRESS_PER_DAY}) täynnä`);
+        })
+        .catch((err) => console.error("Ehdokaslinkin lähetys epäonnistui:", err));
     }
   } catch (err) {
     if (err.code === CHECK_VIOLATION) {
@@ -511,11 +546,12 @@ const UPDATE_PROFILE_SQL = `UPDATE candidates
 // leave the profile change stored behind an error. With answers, the
 // response also carries { saved, skipped }.
 router.put("/me/:candidateToken", requireCandidateToken, async (req, res, next) => {
-  const error = profileError(req.body);
+  const profile = profileFields(req.body);
+  const error = profileError(profile);
   if (error) {
     return res.status(400).json({ error });
   }
-  const { name, photoUrl, bio, email, constituency, answers } = req.body;
+  const { name, photoUrl, bio, email, constituency, answers } = profile;
   if (answers != null && (typeof answers !== "object" || Array.isArray(answers))) {
     return res.status(400).json({ error: "Vastaukset ovat virheellisessä muodossa" });
   }

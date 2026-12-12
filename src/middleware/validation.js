@@ -2,8 +2,18 @@
  * Input validation utilities and middleware
  */
 
+const { domainToASCII, domainToUnicode } = require('url');
+
 const UUID_REGEX  = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// A plain address only. Mail libraries read <>, (), quotes, commas, colons,
+// semicolons, brackets and backslashes as display names, comments, groups or
+// several addresses, which would put free text in the To: header; control
+// and format characters (bidi overrides, zero-width spaces) would display
+// the address as other text.
+const EMAIL_LOCAL_REGEX = new RegExp(String.raw`^[^\s@<>()[\]\\,;:"\p{Cc}\p{Cf}]+$`, "u");
+// Letters, digits and hyphens, at least two labels, no trailing dot, and a
+// top-level label that isn't all digits (that would be an IP address).
+const ASCII_DOMAIN_REGEX = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?![0-9]+$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
 /**
  * Validate if a string is a valid UUID v4
@@ -37,8 +47,31 @@ function isValidUrl(value) {
 /**
  * Validate a basic email address format
  */
+/**
+ * The canonical form of a plain email address: the local part lower-cased
+ * and the domain in its ASCII (punycode) form; null if the address isn't
+ * plain. Mail libraries convert a domain with UTS-46 before sending, which
+ * maps fullwidth letters and drops soft hyphens and zero-width characters,
+ * so a domain is accepted only if it is already in its ASCII form or is the
+ * Unicode form of one; otherwise one mailbox could be written in endless
+ * forms. Internationalised domains (äänekoski.fi) are fine either way.
+ */
+function normalizeEmail(value) {
+  if (typeof value !== 'string') return null;
+  const parts = value.split('@');
+  if (parts.length !== 2) return null;
+  const [local, domain] = parts;
+  if (!EMAIL_LOCAL_REGEX.test(local)) return null;
+  const lower = domain.toLowerCase();
+  const ascii = domainToASCII(lower);
+  if (!ascii || !ASCII_DOMAIN_REGEX.test(ascii)) return null;
+  // NFC: a decomposed ä is the same character, and maps the same way.
+  if (ascii !== lower && domainToUnicode(ascii) !== lower.normalize('NFC')) return null;
+  return `${local.toLowerCase()}@${ascii}`;
+}
+
 function isValidEmail(value) {
-  return typeof value === 'string' && EMAIL_REGEX.test(value);
+  return normalizeEmail(value) !== null;
 }
 
 /**
@@ -118,6 +151,7 @@ module.exports = {
   isValidRange,
   isValidUrl,
   isValidEmail,
+  normalizeEmail,
   validateUUIDArray,
   validateUUIDParam,
   excerpt,
