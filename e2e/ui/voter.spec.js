@@ -83,7 +83,9 @@ test.describe("Voter quiz UI", () => {
     const candidate = await createCandidate(request, setup.party, { name, bio });
     const [q1, q2, q3] = setup.questions;
     await saveAnswers(request, candidate, {
-      [q1.id]: { value: 4, explanation: `Profiilin perustelu ${ts}` },
+      // No explanation: the dialog opened from the results never shows one (the
+      // match response carries only values), so it couldn't be checked here.
+      [q1.id]: { value: 4, explanation: "" },
       [q2.id]: { value: 0, explanation: "" },
     });
 
@@ -115,6 +117,7 @@ test.describe("Voter quiz UI", () => {
       .filter({ hasText: "Sinä:" }).last();
     await expect(answer(q1.statement)).toContainText("Täysin samaa mieltä");
     await expect(answer(q1.statement)).toContainText("Sinä: Samaa mieltä");
+    await expect(answer(q2.statement)).toContainText("Täysin eri mieltä");
     await expect(answer(q2.statement)).toContainText("Sinä: Neutraali");
     // Only questions the candidate answered are listed.
     await expect(dialog.getByText(q3.statement, { exact: true })).toHaveCount(0);

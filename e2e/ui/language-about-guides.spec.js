@@ -23,7 +23,8 @@ test.describe("English UI", () => {
   test.beforeAll(async ({ request }) => {
     const id = uid();
     qs = await submitQuestionSet(request, { ngoName: `UIE NGO ${id}`, title: `UIE Set ${id}`, questions: [`UIE statement ${id}`] });
-    // Published without approve's email to every candidate in the database.
+    // Publishing emails every candidate and party in the database, like
+    // approving does; no path publishes without it.
     const headers = { ...adminHeaders(), "Content-Type": "application/json" };
     expect((await request.patch(`${API}/admin/question-sets/${qs.id}/review`,
       { data: { reviews: [{ questionId: qs.questions[0].id, rejected: false }] }, headers })).ok()).toBe(true);

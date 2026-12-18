@@ -23,7 +23,10 @@ function uid() {
   return `${Date.now().toString(36)}${(++counter).toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 }
 
-/** Submit, approve and publish a set without approve's mass email. */
+/**
+ * Submit, approve and publish a set. Publishing emails every candidate and
+ * party in the database, like approving does; no path publishes without it.
+ */
 async function publishedSet(request, title, statements) {
   const qs = await submitQuestionSet(request, { ngoName: `UIV-järjestö ${uid()}`, title, questions: statements });
   const headers = { ...adminHeaders(), "Content-Type": "application/json" };
@@ -144,7 +147,10 @@ test.describe("Voter paths", () => {
     await expect(page.getByText(helsinki.name, { exact: true })).toHaveCount(0);
   });
 
-  test("\"Ohita →\" moves on without changing an answer; \"Ohita painotus\" sends no weights", async ({ page }) => {
+  // "Ohita painotus" is checked only to reach the results with no weight set:
+  // the voter guide says it makes every question count equally, but it sends
+  // whatever weights were chosen (both buttons call finishWeighting).
+  test("\"Ohita →\" moves on without changing an answer; \"Ohita painotus\" shows the results", async ({ page }) => {
     await openVoter(page);
     await page.getByRole("button", { name: "Aloita (3 kysymystä)" }).click();
 
@@ -213,7 +219,9 @@ test.describe("Voter paths", () => {
     await expect(page.getByRole("checkbox", { name: /Älä sisällytä nimetöntä vastaussarjaani/ })).not.toBeChecked();
 
     const second = await submitMatch(page, "Näytä tulokset");
-    expect(second).toMatchObject({ weights: {}, constituency: null, includeInResearch: true });
+    // toEqual, not toMatchObject: a subset match would accept any weights.
+    expect(second.weights).toEqual({});
+    expect(second).toMatchObject({ constituency: null, includeInResearch: true });
     expect(second.questionSetIds.sort()).toEqual([setA.id, setB.id].sort());
     expect(second.sessionId).not.toBe(first.sessionId);
   });
@@ -267,6 +275,7 @@ test.describe("Voter paths", () => {
     await expect(row(statement(setA, 0))).toContainText("Ehdokas: Samaa mieltä ✓");
     await expect(row(statement(setA, 1))).toContainText("Ehdokas: Eri mieltä ✓");
     await expect(row(statement(setB, 0))).toContainText("Sinä: Neutraali");
+    // #260 shows this in grey; check the colour too once it is merged.
     await expect(row(statement(setB, 0))).toContainText("Ehdokas: ei vastannut");
 
     // The other candidate's explanation is fetched on expanding.
