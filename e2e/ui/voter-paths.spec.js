@@ -206,6 +206,10 @@ test.describe("Voter paths", () => {
     await page.getByRole("button", { name: "Erittäin tärkeä" }).first().click();
     await page.getByRole("checkbox", { name: /Älä sisällytä nimetöntä vastaussarjaani/ }).check();
     const first = await submitMatch(page, "Näytä tulokset");
+    // The choices really took effect, so the reset checks below mean something.
+    expect(first.weights).toEqual({ [ids.a1]: 3 });
+    expect(first.constituency).toBe("Helsingin vaalipiiri");
+    expect(first.questionSetIds).toEqual([setA.id]);
     expect(first.includeInResearch).toBe(false);
 
     await page.getByRole("button", { name: "Aloita alusta" }).click();
@@ -257,6 +261,7 @@ test.describe("Voter paths", () => {
     // Every attempt, including the API client's own retries, sent the same
     // submission with the same sessionId.
     expect(bodies.length).toBeGreaterThan(before);
+    expect(bodies[0].sessionId).toEqual(expect.any(String));
     for (const b of bodies) expect(b).toEqual(bodies[0]);
     expect(bodies[0].answers).toEqual({ [ids.a1]: 3, [ids.a2]: 1, [ids.b1]: 2 });
   });

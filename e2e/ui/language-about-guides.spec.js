@@ -67,7 +67,9 @@ test.describe("English UI", () => {
 
     await expect(page.getByRole("heading", { name: "Your results" })).toBeVisible();
     await expect(page.getByText(candidate.name, { exact: true })).toBeVisible();
-    await expect(page.getByText("answered 1/1")).toBeVisible();
+    const card = page.getByText(candidate.name, { exact: true })
+      .locator("xpath=ancestor::div[contains(@style, 'border-radius: 10px')][1]");
+    await expect(card.getByText("answered 1/1")).toBeVisible();
     await expect(page.getByRole("button", { name: "Start over" })).toBeVisible();
   });
 });
