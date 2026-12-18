@@ -434,4 +434,4 @@ All limits apply only in production (`NODE_ENV=production`).
 
 1. Candidate only answers questions from set A
 2. Voter only answers questions from set B
-3. Voter match returns 0% or candidate is excluded from results
+3. Voter match returns 0 or candidate is excluded from results

@@ -89,7 +89,7 @@ Tulossivulla ehdokkaat on listattu yhteensopivuuden mukaan, sopivin ensin.
 
 **Ehdokaskortin tiedot:**
 - Nimi, puolue ja vaalipiiri
-- Luku −100…+100 kertoo, kuinka samaa mieltä ehdokas on kanssasi valitsemissasi kysymyksissä: +100 tarkoittaa samoja vastauksia kaikkiin, −100 päinvastaisia ja 0 sitä, että samanmielisyyttä ja erimielisyyttä on yhtä paljon
+- Luku −100…+100 kertoo, kuinka samaa mieltä ehdokas on kanssasi valitsemissasi kysymyksissä: +100 tarkoittaa samoja vastauksia kaikkiin, −100 vastauksia asteikon vastakkaisista päistä ja 0 sitä, että samanmielisyyttä ja erimielisyyttä on yhtä paljon
 - Kysymys, johon ehdokas ei ole vastannut, vetää lukua kohti nollaa: se ei kerro ehdokkaan kannasta mitään. Siksi kortissa näkyy myös, moneenko kysymykseesi ehdokas on vastannut
 - Klikkaa korttia avataksesi yksityiskohtaisen vertailun
 
@@ -98,6 +98,7 @@ Tulossivulla ehdokkaat on listattu yhteensopivuuden mukaan, sopivin ensin.
 - Täysin samaa mieltä olevat vastaukset korostuvat vihreällä ✓-merkillä
 - Lähellä olevat vastaukset näkyvät oranssilla
 - Selvästi eri vastaukset näkyvät punaisella
+- Kysymykset, joihin ehdokas ei ole vastannut, näkyvät harmaalla
 - Jos ehdokas on kirjoittanut perustelun, se näkyy kursivoidulla tekstillä vastauksen alla
 
 **Profiili-nappi:**

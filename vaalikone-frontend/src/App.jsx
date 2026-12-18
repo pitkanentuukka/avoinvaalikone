@@ -304,6 +304,12 @@ function ScoreBar({ score, color }) {
   );
 }
 
+// Hides text visually but keeps it for screen readers.
+const srOnly = {
+  position: "absolute", width: "1px", height: "1px", padding: 0, margin: "-1px",
+  overflow: "hidden", clip: "rect(0, 0, 0, 0)", whiteSpace: "nowrap", border: 0,
+};
+
 function ProgressBar({ value, max = 100, color = palette.accent }) {
   return (
     <div style={{ width: "100%", height: "10px", background: palette.surfaceAlt, borderRadius: "5px", overflow: "hidden" }}>
@@ -2461,7 +2467,7 @@ function VoterView() {
             }}>
               <div style={{ position: "relative", flexShrink: 0 }}>
                 <Avatar src={c.photoUrl} name={c.name} size={52} />
-                <div style={{ position: "absolute", bottom: -4, right: -4, background: matchColor, color: "#fff", fontWeight: 800, fontSize: "11px", borderRadius: "10px", padding: "2px 6px", border: `2px solid ${palette.surface}` }}>{formatMatch(c.match)}</div>
+                <div style={{ position: "absolute", bottom: -4, right: -4, background: matchColor, color: "#fff", fontWeight: 800, fontSize: "11px", borderRadius: "10px", padding: "2px 6px", border: `2px solid ${palette.surface}` }}><span style={srOnly}>{t.voterMatchScore} </span><span>{formatMatch(c.match)}</span></div>
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px", flexWrap: "wrap" }}>
@@ -2492,7 +2498,8 @@ function VoterView() {
                   const ca = c.answers?.[q.id];
                   const va = voterAnswers[q.id];
                   // A question the candidate skipped pulls the match toward 0, so
-                  // show it rather than leaving the score unexplained.
+                  // show it (in grey: it is no information, not disagreement)
+                  // rather than leaving the score unexplained.
                   if (!ca && va === undefined) return null;
                   const agree = ca && ca.value === va;
                   const close = ca && Math.abs(ca.value - va) <= 1;
@@ -2502,7 +2509,7 @@ function VoterView() {
                       <div style={{ fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>{q.statement}</div>
                       <div style={{ display: "flex", gap: "16px", fontSize: "13px", flexWrap: "wrap" }}>
                         <span style={{ color: palette.textMuted }}>{t.voterYou}: <strong style={{ color: palette.text }}>{labels[va]}</strong></span>
-                        <span style={{ color: agree ? palette.accent : close ? palette.warn : palette.danger }}>
+                        <span style={{ color: !ca ? palette.textLight : agree ? palette.accent : close ? palette.warn : palette.danger }}>
                           {t.voterCandidate}: <strong>{ca ? labels[ca.value] : t.voterCandidateNoAnswer}</strong>{agree && " ✓"}
                         </span>
                       </div>
