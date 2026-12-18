@@ -4,6 +4,31 @@
 const Sentry = require("@sentry/node");
 const { redactTokensDeep } = require("./redactTokens");
 
+// Request headers an error event may keep. The SDK attaches all of them, and
+// every admin request carries ADMIN_SECRET in Authorization, so this is an
+// allowlist: a header added later (a proxy's, a new credential) stays out
+// until someone decides it is safe.
+const KEPT_HEADERS = new Set(["accept", "accept-language", "content-length", "content-type", "host", "user-agent"]);
+
+function keepSafeHeaders(headers) {
+  return Object.fromEntries(
+    Object.entries(headers).filter(([name]) => KEPT_HEADERS.has(name.toLowerCase()))
+  );
+}
+
+// Drops the request body, cookies and every header not in KEPT_HEADERS, then
+// masks party, registration and candidate tokens wherever a URL was recorded
+// (request URL, transaction name, breadcrumbs): they're bearer secrets
+// carried in the path (issue #36).
+function scrub(event) {
+  if (event.request) {
+    delete event.request.data;
+    delete event.request.cookies;
+    if (event.request.headers) event.request.headers = keepSafeHeaders(event.request.headers);
+  }
+  return redactTokensDeep(event);
+}
+
 if (process.env.SENTRY_DSN) {
   Sentry.init({
     dsn: process.env.SENTRY_DSN,
@@ -20,16 +45,10 @@ if (process.env.SENTRY_DSN) {
     // The Express error handler can still attach the parsed req.body when an
     // error reaches it outside its request's async context, and a future SDK
     // version may add other ways; drop the body from every event regardless.
-    // Then mask party, registration and candidate tokens wherever a URL was
-    // recorded (request URL, transaction name, breadcrumbs): they're bearer
-    // secrets carried in the path (issue #36).
-    beforeSend(event) {
-      if (event.request) delete event.request.data;
-      return redactTokensDeep(event);
-    },
+    beforeSend: scrub,
     // Transactions skip beforeSend. None are sent at tracesSampleRate 0, but
-    // if tracing is turned on, their names and span URLs carry tokens too.
-    beforeSendTransaction: (event) => redactTokensDeep(event),
+    // if tracing is turned on, they carry the same request data and URLs.
+    beforeSendTransaction: scrub,
   });
 }
 

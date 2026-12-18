@@ -56,6 +56,8 @@ docker compose up --build
 
 ### Local Development
 
+Use Node 24, the version CI and the Docker images run: `nvm use` (or `fnm use`) picks it up from `.nvmrc`, and `npm install` warns (`EBADENGINE`) on any other major.
+
 **Backend** (repo root):
 
 ```bash

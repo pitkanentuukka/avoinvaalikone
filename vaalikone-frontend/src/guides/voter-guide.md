@@ -79,6 +79,8 @@ Jokaiselle kysymykselle voi asettaa painon:
 
 Jos et halua painottaa, klikkaa **Ohita painotus** — kaikki kysymykset vaikuttavat tuloksiin yhtä paljon.
 
+Haluatko vielä muuttaa vastauksia? **← Takaisin kysymyksiin** vie viimeiseen kysymykseen, ja **Vaihda kysymyssarjoja tai vaalipiiriä** kysymyssarjojen valintaan. Vastauksesi ja painotuksesi säilyvät.
+
 ---
 
 ## Vaihe 5 — Tulokset
@@ -104,7 +106,7 @@ Jos ehdokkaalla on esittelyteksti tai profiilikuva, kortin vieressä näkyy **Pr
 
 ## Aloita alusta
 
-Tulosten alapuolella on **Aloita alusta** -nappi. Se tyhjentää vastauksesi ja vie sinut takaisin aiheiden valintaan. Tallennetut vastaukset poistetaan myös selaimen muistista.
+Tulosten alapuolella on **Aloita alusta** -nappi. Se tyhjentää vastauksesi ja vie sinut takaisin aiheiden valintaan. Kaikki kysymyssarjat ovat taas valittuina, ja painotusvaiheen tutkimuskielto on taas pois päältä, eli seuraavan vastaajan vastaukset sisältyvät tutkimukseen, ellei hän erikseen kiellä. Tallennetut vastaukset poistetaan myös selaimen muistista.
 
 ---
 

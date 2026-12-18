@@ -110,7 +110,7 @@ function Spinner({ size = 20 }) {
 function LoadingState({ text }) {
   const { t } = useTranslation();
   return (
-    <div style={{ padding: "60px 24px", textAlign: "center" }}>
+    <div role="status" style={{ padding: "60px 24px", textAlign: "center" }}>
       <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
       <Spinner size={28} />
       <div style={{ marginTop: "12px", color: palette.textMuted, fontSize: "14px" }}>{text || t.loading}</div>
@@ -132,7 +132,9 @@ function ErrorBanner({ message, onRetry, scrollIntoView = false }) {
       display: "flex", justifyContent: "space-between", alignItems: "center",
       marginBottom: "20px",
     }}>
-      <span>{message}</span>
+      {/* The alert is the message alone, so the retry button isn't read
+          out as part of it (#186). */}
+      <span role="alert">{message}</span>
       {onRetry && (
         <button onClick={onRetry} style={{
           background: "none", border: `1px solid ${palette.danger}`, borderRadius: "4px",
@@ -142,6 +144,21 @@ function ErrorBanner({ message, onRetry, scrollIntoView = false }) {
       )}
     </div>
   );
+}
+
+// The heading of a step that replaces the previous one (#186): it takes focus
+// when it appears, so a screen reader reads the new step instead of staying
+// on a button that has just been removed. tabIndex -1 lets it take focus
+// without adding it to the tab order; a heading isn't a control, so no ring.
+// It focuses only when it mounts, so each step's root needs a key of its own:
+// otherwise React reuses the previous step's heading and nothing moves.
+function StepHeading({ as = "h2", style, children }) {
+  const Tag = as;
+  const ref = useRef(null);
+  useEffect(() => {
+    ref.current?.focus();
+  }, []);
+  return <Tag ref={ref} tabIndex={-1} style={{ outline: "none", ...style }}>{children}</Tag>;
 }
 
 function Badge({ children, color = "default" }) {
@@ -2167,14 +2184,49 @@ function VoterView() {
     setStep("weight");
   }
 
+  // From the weight step, keeping every answer and weight (#187): the header
+  // navigation would unmount the view and lose them all for a voter who
+  // declined browser storage.
+  // The weight step is long and its links sit at the bottom: start the next
+  // step from the top, where its controls (the constituency) are.
+  function backToQuestions() {
+    setCurrentQ(Math.max(0, activeQuestions.length - 1));
+    setStep("answer");
+    window.scrollTo(0, 0);
+  }
+
+  function backToSets() {
+    setStep("select");
+    window.scrollTo(0, 0);
+  }
+
+  // Every choice back to its default (#188), not only the answers: on a
+  // shared computer the next voter must not start from the previous one's
+  // research opt-out or set selection.
+  function startOver() {
+    clearSavedAnswers();
+    setVoterAnswers({});
+    setWeights({});
+    setConstituency("");
+    setIncludeInResearch(true);
+    setSelectedSetIds(new Set(approvedSets.map((s) => s.id)));
+    setCurrentQ(0);
+    setError(null);
+    setExpandedCandidate(null);
+    setProfileCandidate(null);
+    setResults([]);
+    setCandidateDetails({});
+    setStep("select");
+  }
+
   if (step === "loading" || step === "loading-results") return <LoadingState text={step === "loading-results" ? t.voterCalculating : t.loading} />;
 
   // The question sets couldn't be loaded, even after the API client's own
   // retry (or a 429): nothing to answer yet.
   if (step === "load-failed") {
     return (
-      <div style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
-        <h2 style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterLoadFailedTitle}</h2>
+      <div key="load-failed" style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
+        <StepHeading style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterLoadFailedTitle}</StepHeading>
         <p style={{ color: palette.textMuted, lineHeight: 1.7, marginBottom: "20px" }}>{t.voterLoadFailedDesc}</p>
         {loadError && <ErrorBanner message={errorText(loadError, t)} onRetry={retryLoad} />}
       </div>
@@ -2185,8 +2237,8 @@ function VoterView() {
   // sets, constituency and research choice are all still in state.
   if (step === "match-failed") {
     return (
-      <div style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
-        <h2 style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterMatchFailedTitle}</h2>
+      <div key="match-failed" style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
+        <StepHeading style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterMatchFailedTitle}</StepHeading>
         <p style={{ color: palette.textMuted, lineHeight: 1.7, marginBottom: "20px" }}>{t.voterMatchFailedDesc}</p>
         {error && <ErrorBanner message={error} />}
         <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
@@ -2200,8 +2252,8 @@ function VoterView() {
   // GDPR consent
   if (step === "consent") {
     return (
-      <div style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
-        <h2 style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterConsentTitle}</h2>
+      <div key="consent" style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
+        <StepHeading style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterConsentTitle}</StepHeading>
         <p style={{ color: palette.textMuted, lineHeight: 1.7, marginBottom: "16px" }}>
           {t.voterConsentDesc}
         </p>
@@ -2245,8 +2297,8 @@ function VoterView() {
     const hasSaved = consentGiven && Object.keys(voterAnswers).length > 0;
     const allAnswered = activeQuestions.length > 0 && activeQuestions.every((q) => voterAnswers[q.id] !== undefined);
     return (
-      <div style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
-        <h2 style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterSelectTitle}</h2>
+      <div key="select" style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
+        <StepHeading style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterSelectTitle}</StepHeading>
         <p style={{ color: palette.textMuted, marginBottom: "16px" }}>{t.voterSelectDesc}</p>
         <MarkdownGuide content={voterGuideContent} label="Ohje vaalikoneen käyttöön" />
         {hasSaved && (
@@ -2291,7 +2343,7 @@ function VoterView() {
           </Card>
         ))}
         <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "10px" }}>
-          {hasSaved && allAnswered ? (
+          {allAnswered ? (
             <>
               <Button size="lg" onClick={() => setStep("weight")} disabled={selectedSetIds.size === 0}>
                 {t.voterContinueToResults}
@@ -2316,7 +2368,7 @@ function VoterView() {
     const askedBy = ngosByQuestion[q.id] || [];
     const progress = (currentQ / activeQuestions.length) * 100;
     return (
-      <div style={{ maxWidth: 600, margin: "0 auto", padding: "40px 24px" }}>
+      <div key="answer" style={{ maxWidth: 600, margin: "0 auto", padding: "40px 24px" }}>
         <div style={{ marginBottom: "24px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", color: palette.textMuted, marginBottom: "8px" }}>
             <span>{askedBy.join(" · ")}</span><span>{currentQ + 1} / {activeQuestions.length}</span>
@@ -2324,7 +2376,7 @@ function VoterView() {
           <ProgressBar value={progress} />
         </div>
         <Card style={{ textAlign: "center", padding: "40px 32px" }}>
-          <div style={{ fontSize: "19px", fontWeight: 700, lineHeight: 1.5, marginBottom: "32px", maxWidth: 480, margin: "0 auto 32px" }}>"{q.statement}"</div>
+          <StepHeading as="p" key={q.id} style={{ fontSize: "19px", fontWeight: 700, lineHeight: 1.5, marginBottom: "32px", maxWidth: 480, margin: "0 auto 32px" }}>"{q.statement}"</StepHeading>
           <div style={{ display: "flex", flexDirection: "column", gap: "8px", maxWidth: 320, margin: "0 auto" }}>
             {labels.map((label, i) => (
               <button key={i} aria-pressed={voterAnswers[q.id] === i} onClick={() => answerQuestion(i)} style={{
@@ -2362,8 +2414,8 @@ function VoterView() {
   // Weighting
   if (step === "weight") {
     return (
-      <div style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
-        <h2 style={{ fontSize: "24px", fontWeight: 800, marginBottom: "8px" }}>{t.voterWeightTitle}</h2>
+      <div key="weight" style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
+        <StepHeading style={{ fontSize: "24px", fontWeight: 800, marginBottom: "8px" }}>{t.voterWeightTitle}</StepHeading>
         <p style={{ color: palette.textMuted, marginBottom: "28px", fontSize: "14px" }}>{t.voterWeightDesc}</p>
         {activeQuestions.map((q, i) => (
           <Card key={q.id} style={{ marginBottom: "10px", padding: "16px 20px" }}>
@@ -2395,14 +2447,18 @@ function VoterView() {
           <Button size="lg" onClick={finishWeighting}>{t.voterShowResults}</Button>
           <Button variant="ghost" size="lg" onClick={finishWeighting}>{t.voterSkipWeighting}</Button>
         </div>
+        <div style={{ marginTop: "16px", display: "flex", gap: "20px", flexWrap: "wrap" }}>
+          <button onClick={backToQuestions} style={{ background: "none", border: "none", padding: 0, color: palette.textMuted, cursor: "pointer", fontSize: "13px", fontFamily: "'Source Serif 4', Georgia, serif", textDecoration: "underline" }}>{t.voterBackToQuestions}</button>
+          <button onClick={backToSets} style={{ background: "none", border: "none", padding: 0, color: palette.textMuted, cursor: "pointer", fontSize: "13px", fontFamily: "'Source Serif 4', Georgia, serif", textDecoration: "underline" }}>{t.voterBackToSets}</button>
+        </div>
       </div>
     );
   }
 
   // Results
   return (
-    <div style={{ maxWidth: 740, margin: "0 auto", padding: "40px 24px" }}>
-      <h2 style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterResultsTitle}</h2>
+    <div key="results" style={{ maxWidth: 740, margin: "0 auto", padding: "40px 24px" }}>
+      <StepHeading style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterResultsTitle}</StepHeading>
       <p style={{ color: palette.textMuted, marginBottom: "28px" }}>{t.voterResultsDesc}</p>
       {results.length === 0 && <p style={{ color: palette.textLight }}>{t.voterNoCandidates}</p>}
       {results.map((c) => {
@@ -2477,7 +2533,7 @@ function VoterView() {
         );
       })}
       <div style={{ marginTop: "24px" }}>
-        <Button variant="ghost" onClick={() => { clearSavedAnswers(); setStep("select"); setVoterAnswers({}); setWeights({}); setConstituency(""); setExpandedCandidate(null); setResults([]); setCandidateDetails({}); }}>{t.voterStartOver}</Button>
+        <Button variant="ghost" onClick={startOver}>{t.voterStartOver}</Button>
       </div>
       {profileCandidate && (
         <CandidateProfile candidate={profileCandidate} onClose={() => setProfileCandidate(null)} activeQuestions={activeQuestions} voterAnswers={voterAnswers} />
@@ -2596,4 +2652,4 @@ export default function App() {
 }
 
 // Rendered on their own by the unit tests (tests/unit/formLabels.test.js).
-export { Header, HomeView, AdminView, NgoView, ProfileFields, CopyField, AnswerCard, ConstituencyFilter };
+export { Header, HomeView, AdminView, NgoView, ProfileFields, CopyField, AnswerCard, ConstituencyFilter, ErrorBanner, LoadingState, StepHeading };
