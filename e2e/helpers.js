@@ -179,6 +179,47 @@ async function fullSetup(request, opts = {}) {
   return { party, questionSet: qs, candidate, questions };
 }
 
+/**
+ * Change a candidate's email with their own token, as the candidate page does.
+ * The profile update needs every required field, so the rest is re-sent.
+ */
+async function updateCandidateEmail(request, candidate, email) {
+  const { res, body } = await put(request, `/candidates/me/${candidate.token}`, {
+    name: candidate.name,
+    email,
+    constituency: candidate.constituency,
+    photoUrl: candidate.photo_url || null,
+    bio: candidate.bio || null,
+  });
+  if (!res.ok()) throw new Error(`profile update failed: ${res.status()} ${JSON.stringify(body)}`);
+  return body;
+}
+
+/** HTTP status of a candidate's own page: 200 while the token works, 404 after. */
+async function candidateTokenStatus(request, token) {
+  return (await request.get(`${API}/candidates/me/${token}`)).status();
+}
+
+/** HTTP status of a party's portal: 200 while the token works, 404 after. */
+async function partyTokenStatus(request, token) {
+  return (await request.get(`${API}/candidates/party/${token}`)).status();
+}
+
+// ─── Mailpit (dev SMTP capture; the CI job starts it with --profile dev) ───
+
+const MAILPIT = "http://localhost:8025/api/v1";
+
+/** Every email Mailpit holds for `address`, newest first: [{ subject, text }]. */
+async function mailsTo(request, address) {
+  const res = await request.get(`${MAILPIT}/search`, { params: { query: `to:"${address}"`, limit: "50" } });
+  if (!res.ok()) throw new Error(`Mailpit search failed: ${res.status()} (is the stack up with --profile dev?)`);
+  const { messages = [] } = await res.json();
+  return Promise.all(messages.map(async (m) => {
+    const full = await (await request.get(`${MAILPIT}/message/${m.ID}`)).json();
+    return { subject: m.Subject, text: full.Text };
+  }));
+}
+
 module.exports = {
   ADMIN_SECRET,
   API,
@@ -196,4 +237,9 @@ module.exports = {
   voterMatch,
   mergeQuestions,
   fullSetup,
+  updateCandidateEmail,
+  candidateTokenStatus,
+  partyTokenStatus,
+  MAILPIT,
+  mailsTo,
 };
