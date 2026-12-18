@@ -8,46 +8,25 @@ const { test, expect } = require("@playwright/test");
 const {
   API,
   adminHeaders,
-  createParty,
-  createCandidate,
   saveAnswers,
   submitQuestionSet,
   voterMatch,
   updateCandidateEmail,
   candidateTokenStatus,
   mailsTo,
+  EMAIL_CHANGED_ERROR,
+  uid,
+  adminPartyCandidates,
+  partyWithCandidates,
+  clickThroughDialog,
 } = require("../helpers");
 
-const EMAIL_CHANGED =
-  "Ehdokkaan sähköpostiosoite on muuttunut. Lataa sivu uudelleen ja tarkista osoite ennen kuin vaihdat linkin.";
 const MAIL_SETTLE_MS = 2_000;
 
-let counter = 0;
-function uid() {
-  return `${Date.now().toString(36)}${(++counter).toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-}
 
-async function partyWithCandidates(request, names) {
-  const id = uid();
-  const party = await createParty(request, `UIP Puolue ${id}`, null);
-  if (!party.id) throw new Error(`party creation failed: ${JSON.stringify(party)}`);
-  const candidates = [];
-  for (const name of names) {
-    const c = await createCandidate(request, party, { name: `${name} ${id}`, email: `uip-${uid()}@test.fi` });
-    if (!c.token) throw new Error(`registration failed: ${JSON.stringify(c)}`);
-    candidates.push(c);
-  }
-  // Wait for the sign-up emails, so later counts start settled.
-  for (const c of candidates) {
-    await expect.poll(async () => (await mailsTo(request, c.email)).length,
-      { message: `sign-up email to ${c.email}`, timeout: 15_000 }).toBe(1);
-  }
-  return { party, candidates };
-}
 
 async function currentToken(request, party, candidate) {
-  const res = await request.get(`${API}/admin/parties/${party.id}/candidates`, { headers: adminHeaders() });
-  return (await res.json()).find((c) => c.id === candidate.id)?.token;
+  return (await adminPartyCandidates(request, party)).find((c) => c.id === candidate.id)?.token;
 }
 
 async function openPortal(page, party) {
@@ -63,29 +42,6 @@ function candidateRow(page, candidate) {
     .last();
 }
 
-/** See admin-parties.spec.js: answer the dialog in a handler set up before the click. */
-async function clickThroughDialog(page, button, accept) {
-  let message;
-  // A cancelled action must send nothing. A regression that shows the dialog
-  // but ignores its answer would still send its request, and the API checks
-  // after a cancel could run before that request lands.
-  const writes = [];
-  const onRequest = (r) => {
-    if (r.url().includes("/api/") && r.method() !== "GET") writes.push(`${r.method()} ${r.url()}`);
-  };
-  if (!accept) page.on("request", onRequest);
-  page.once("dialog", async (d) => {
-    message = d.message();
-    await (accept ? d.accept() : d.dismiss());
-  });
-  await button.click();
-  if (!accept) {
-    await page.waitForTimeout(500);
-    page.off("request", onRequest);
-    expect(writes, "a cancelled action sent a request").toEqual([]);
-  }
-  return message;
-}
 
 /**
  * Submit, approve and publish a one-question set. Publishing emails every
@@ -107,7 +63,7 @@ async function publishedQuestion(request) {
 
 test.describe("Party portal actions", () => {
   test("a new registration link retires the old one; registered candidates keep theirs", async ({ page, request }) => {
-    const { party, candidates: [candidate] } = await partyWithCandidates(request, ["UIP Rekisteröitynyt"]);
+    const { party, candidates: [candidate] } = await partyWithCandidates(request, "UIP", ["UIP Rekisteröitynyt"]);
     const linkField = page.getByRole("textbox", { name: "Rekisteröitymislinkki" });
 
     await openPortal(page, party);
@@ -132,7 +88,7 @@ test.describe("Party portal actions", () => {
   });
 
   test("sending a candidate their link emails it", async ({ page, request }) => {
-    const { party, candidates: [candidate, other] } = await partyWithCandidates(request, ["UIP Lähetettävä", "UIP Toinen"]);
+    const { party, candidates: [candidate, other] } = await partyWithCandidates(request, "UIP", ["UIP Lähetettävä", "UIP Toinen"]);
 
     await openPortal(page, party);
     const row = candidateRow(page, candidate);
@@ -148,7 +104,7 @@ test.describe("Party portal actions", () => {
   });
 
   test("changing a candidate's link sends the new one only to their address", async ({ page, request }) => {
-    const { party, candidates: [candidate, other] } = await partyWithCandidates(request, ["UIP Vaihtuva", "UIP Pysyvä"]);
+    const { party, candidates: [candidate, other] } = await partyWithCandidates(request, "UIP", ["UIP Vaihtuva", "UIP Pysyvä"]);
 
     await openPortal(page, party);
     const row = candidateRow(page, candidate);
@@ -167,7 +123,7 @@ test.describe("Party portal actions", () => {
   });
 
   test("changing a link is refused when the address changed after the portal loaded", async ({ page, request }) => {
-    const { party, candidates: [candidate] } = await partyWithCandidates(request, ["UIP Muuttunut"]);
+    const { party, candidates: [candidate] } = await partyWithCandidates(request, "UIP", ["UIP Muuttunut"]);
 
     await openPortal(page, party);
     const row = candidateRow(page, candidate);
@@ -178,14 +134,14 @@ test.describe("Party portal actions", () => {
 
     const message = await clickThroughDialog(page, row.getByRole("button", { name: "Vaihda linkki" }), true);
     expect(message).toContain(candidate.email);
-    await expect(page.getByText(EMAIL_CHANGED)).toBeVisible();
+    await expect(page.getByText(EMAIL_CHANGED_ERROR)).toBeVisible();
     expect(await candidateTokenStatus(request, candidate.token)).toBe(200);
     await page.waitForTimeout(MAIL_SETTLE_MS);
     expect(await mailsTo(request, changed)).toEqual([]);
   });
 
   test("a candidate without an address can't be sent or given a new link", async ({ page, request }) => {
-    const { party, candidates: [candidate] } = await partyWithCandidates(request, ["UIP Osoitteeton"]);
+    const { party, candidates: [candidate] } = await partyWithCandidates(request, "UIP", ["UIP Osoitteeton"]);
     // Sign-up requires an address now, so only candidates from before that
     // have none: present this one to the portal without it.
     await page.route(`**/api/candidates/party/${party.token}`, async (route) => {
@@ -203,7 +159,7 @@ test.describe("Party portal actions", () => {
   });
 
   test("removing a candidate asks first, then drops them from the portal and voter results", async ({ page, request }) => {
-    const { party, candidates: [candidate] } = await partyWithCandidates(request, ["UIP Poistettava"]);
+    const { party, candidates: [candidate] } = await partyWithCandidates(request, "UIP", ["UIP Poistettava"]);
     const { setId, questionId } = await publishedQuestion(request);
     await saveAnswers(request, candidate, { [questionId]: { value: 3, explanation: "" } });
     const matchIds = async () =>

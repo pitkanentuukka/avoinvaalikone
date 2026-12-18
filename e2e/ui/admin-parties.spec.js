@@ -8,50 +8,24 @@ const { test, expect } = require("@playwright/test");
 const {
   ADMIN_SECRET,
   API,
-  adminHeaders,
-  createParty,
-  createCandidate,
   updateCandidateEmail,
   candidateTokenStatus,
   partyTokenStatus,
   mailsTo,
+  EMAIL_CHANGED_ERROR,
+  uid,
+  adminPartyCandidates,
+  partyWithCandidates,
+  clickThroughDialog,
 } = require("../helpers");
 
-const EMAIL_CHANGED =
-  "Ehdokkaan sähköpostiosoite on muuttunut. Lataa sivu uudelleen ja tarkista osoite ennen kuin vaihdat linkin.";
 
-let counter = 0;
-function uid() {
-  return `${Date.now().toString(36)}${(++counter).toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-}
 
 /** A party with candidates, each with a unique address. */
-async function partyWithCandidates(request, names) {
-  const id = uid();
-  const party = await createParty(request, `UIA Puolue ${id}`, null);
-  if (!party.id) throw new Error(`party creation failed: ${JSON.stringify(party)}`);
-  const candidates = [];
-  for (const name of names) {
-    const c = await createCandidate(request, party, { name: `${name} ${id}`, email: `uia-${uid()}@test.fi` });
-    if (!c.token) throw new Error(`registration failed: ${JSON.stringify(c)}`);
-    candidates.push(c);
-  }
-  // Wait for the sign-up emails, so later counts and statuses start settled.
-  for (const c of candidates) {
-    await expect.poll(async () => (await adminCandidates(request, party)).find((x) => x.id === c.id)?.last_email_status,
-      { message: `sign-up email to ${c.email}`, timeout: 15_000 }).toBe("sent");
-  }
-  return { party, candidates };
-}
 
-/** The party's candidates as the admin API lists them, with tokens. */
-async function adminCandidates(request, party) {
-  const res = await request.get(`${API}/admin/parties/${party.id}/candidates`, { headers: adminHeaders() });
-  return res.json();
-}
 
 async function currentToken(request, party, candidate) {
-  return (await adminCandidates(request, party)).find((c) => c.id === candidate.id).token;
+  return (await adminPartyCandidates(request, party)).find((c) => c.id === candidate.id).token;
 }
 
 /** Emails to `candidate` that carry `token` in their link. */
@@ -92,40 +66,13 @@ async function openCandidateList(page, party) {
   return card;
 }
 
-/**
- * Click a button that asks for confirmation, answer it, and return the
- * message. click() doesn't return while the dialog is open, so the handler
- * must answer it (#261); without a dialog the message stays undefined.
- */
-async function clickThroughDialog(page, button, accept) {
-  let message;
-  // A cancelled action must send nothing. A regression that shows the dialog
-  // but ignores its answer would still send its request, and the API checks
-  // after a cancel could run before that request lands.
-  const writes = [];
-  const onRequest = (r) => {
-    if (r.url().includes("/api/") && r.method() !== "GET") writes.push(`${r.method()} ${r.url()}`);
-  };
-  if (!accept) page.on("request", onRequest);
-  page.once("dialog", async (d) => {
-    message = d.message();
-    await (accept ? d.accept() : d.dismiss());
-  });
-  await button.click();
-  if (!accept) {
-    await page.waitForTimeout(500);
-    page.off("request", onRequest);
-    expect(writes, "a cancelled action sent a request").toEqual([]);
-  }
-  return message;
-}
 
 /** Long enough for a fire-and-forget email to have reached Mailpit. */
 const MAIL_SETTLE_MS = 2_000;
 
 test.describe("Admin UI: parties and links", () => {
   test("the candidate list shows each candidate's link and email status", async ({ page, request }) => {
-    const { party, candidates } = await partyWithCandidates(request, ["UIA Aino", "UIA Bertta"]);
+    const { party, candidates } = await partyWithCandidates(request, "UIA", ["UIA Aino", "UIA Bertta"]);
 
     await openAdmin(page);
     const card = await openCandidateList(page, party);
@@ -141,7 +88,7 @@ test.describe("Admin UI: parties and links", () => {
   });
 
   test("deleting a party asks first: cancel keeps it, accept deletes it and its candidates", async ({ page, request }) => {
-    const { party, candidates: [candidate] } = await partyWithCandidates(request, ["UIA Poistuva"]);
+    const { party, candidates: [candidate] } = await partyWithCandidates(request, "UIA", ["UIA Poistuva"]);
 
     await openAdmin(page);
     const card = partyCard(page, party);
@@ -159,7 +106,7 @@ test.describe("Admin UI: parties and links", () => {
   });
 
   test("a new party token retires the old portal link", async ({ page, request }) => {
-    const { party, candidates: [candidate] } = await partyWithCandidates(request, ["UIA Pysyvä"]);
+    const { party, candidates: [candidate] } = await partyWithCandidates(request, "UIA", ["UIA Pysyvä"]);
 
     await openAdmin(page);
     const card = partyCard(page, party);
@@ -182,7 +129,7 @@ test.describe("Admin UI: parties and links", () => {
   });
 
   test("changing one candidate's link emails the new one", async ({ page, request }) => {
-    const { party, candidates: [target, other] } = await partyWithCandidates(request, ["UIA Vaihtuva", "UIA Muu"]);
+    const { party, candidates: [target, other] } = await partyWithCandidates(request, "UIA", ["UIA Vaihtuva", "UIA Muu"]);
 
     await openAdmin(page);
     const card = await openCandidateList(page, party);
@@ -202,7 +149,7 @@ test.describe("Admin UI: parties and links", () => {
   });
 
   test("changing a link is refused when the address changed after the list was loaded", async ({ page, request }) => {
-    const { party, candidates: [candidate] } = await partyWithCandidates(request, ["UIA Muuttunut"]);
+    const { party, candidates: [candidate] } = await partyWithCandidates(request, "UIA", ["UIA Muuttunut"]);
 
     await openAdmin(page);
     const card = await openCandidateList(page, party);
@@ -215,7 +162,7 @@ test.describe("Admin UI: parties and links", () => {
 
     const message = await clickThroughDialog(page, block.getByRole("button", { name: "Vaihda linkki" }), true);
     expect(message).toContain(candidate.email);
-    await expect(page.getByText(EMAIL_CHANGED)).toBeVisible();
+    await expect(page.getByText(EMAIL_CHANGED_ERROR)).toBeVisible();
     // Nothing was changed or sent, and the reloaded list shows the new address.
     expect(await candidateTokenStatus(request, candidate.token)).toBe(200);
     await expect(block.getByText(changed)).toBeVisible();
@@ -224,7 +171,7 @@ test.describe("Admin UI: parties and links", () => {
   });
 
   test("changing everyone's links emails nothing", async ({ page, request }) => {
-    const { party, candidates } = await partyWithCandidates(request, ["UIA Eka", "UIA Toka"]);
+    const { party, candidates } = await partyWithCandidates(request, "UIA", ["UIA Eka", "UIA Toka"]);
 
     await openAdmin(page);
     const card = await openCandidateList(page, party);
@@ -232,7 +179,7 @@ test.describe("Admin UI: parties and links", () => {
     expect(message).toContain("Uusia linkkejä ei lähetetä automaattisesti");
     await expect(card.getByText(/^2 linkkiä vaihdettu\./)).toBeVisible();
 
-    const now = await adminCandidates(request, party);
+    const now = await adminPartyCandidates(request, party);
     for (const c of candidates) {
       const newToken = now.find((x) => x.id === c.id).token;
       expect(newToken).not.toBe(c.token);
@@ -247,7 +194,7 @@ test.describe("Admin UI: parties and links", () => {
   });
 
   test("emailing everyone their link sends each candidate one email", async ({ page, request }) => {
-    const { party, candidates } = await partyWithCandidates(request, ["UIA Kolmas", "UIA Neljäs"]);
+    const { party, candidates } = await partyWithCandidates(request, "UIA", ["UIA Kolmas", "UIA Neljäs"]);
     const before = await Promise.all(candidates.map(async (c) => (await mailsTo(request, c.email)).length));
 
     await openAdmin(page);

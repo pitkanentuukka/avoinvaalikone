@@ -226,6 +226,78 @@ async function mailsTo(request, address) {
   }));
 }
 
+// ─── Shared by the UI specs for parties and links ───
+
+const { expect } = require("@playwright/test");
+
+/** What both the admin and the party portal say when a candidate's address changed. */
+const EMAIL_CHANGED_ERROR =
+  "Ehdokkaan sähköpostiosoite on muuttunut. Lataa sivu uudelleen ja tarkista osoite ennen kuin vaihdat linkin.";
+
+let uidCounter = 0;
+/** A short id unique to this run, for names and addresses. */
+function uid() {
+  return `${Date.now().toString(36)}${(++uidCounter).toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+}
+
+/** The party's candidates as the admin API lists them, with tokens and email status. */
+async function adminPartyCandidates(request, party) {
+  const res = await request.get(`${API}/admin/parties/${party.id}/candidates`, { headers: adminHeaders() });
+  return res.json();
+}
+
+/**
+ * A party named `${prefix} Puolue <id>` with a candidate per name, each with
+ * a unique address. Waits until every sign-up email is logged as sent, so
+ * later email counts and statuses start settled.
+ */
+async function partyWithCandidates(request, prefix, names) {
+  const id = uid();
+  const party = await createParty(request, `${prefix} Puolue ${id}`, null);
+  if (!party.id) throw new Error(`party creation failed: ${JSON.stringify(party)}`);
+  const candidates = [];
+  for (const name of names) {
+    const c = await createCandidate(request, party, { name: `${name} ${id}`, email: `${prefix.toLowerCase()}-${uid()}@test.fi` });
+    if (!c.token) throw new Error(`registration failed: ${JSON.stringify(c)}`);
+    candidates.push(c);
+  }
+  for (const c of candidates) {
+    await expect.poll(async () => (await adminPartyCandidates(request, party)).find((x) => x.id === c.id)?.last_email_status, {
+      message: `sign-up email to ${c.email} not sent (is the stack up with \`docker compose --profile dev up\`, with Mailpit?)`,
+      timeout: 15_000,
+    }).toBe("sent");
+  }
+  return { party, candidates };
+}
+
+/**
+ * Click a button that asks for confirmation, answer it, and return the
+ * message. click() doesn't return while the dialog is open, so the handler
+ * must answer it (#261); without a dialog the message stays undefined.
+ */
+async function clickThroughDialog(page, button, accept) {
+  let message;
+  // A cancelled action must send nothing. A regression that shows the dialog
+  // but ignores its answer would still send its request, and the API checks
+  // after a cancel could run before that request lands.
+  const writes = [];
+  const onRequest = (r) => {
+    if (r.url().includes("/api/") && r.method() !== "GET") writes.push(`${r.method()} ${r.url()}`);
+  };
+  if (!accept) page.on("request", onRequest);
+  page.once("dialog", async (d) => {
+    message = d.message();
+    await (accept ? d.accept() : d.dismiss());
+  });
+  await button.click();
+  if (!accept) {
+    await page.waitForTimeout(500);
+    page.off("request", onRequest);
+    expect(writes, "a cancelled action sent a request").toEqual([]);
+  }
+  return message;
+}
+
 module.exports = {
   ADMIN_SECRET,
   API,
@@ -248,4 +320,9 @@ module.exports = {
   partyTokenStatus,
   MAILPIT,
   mailsTo,
+  EMAIL_CHANGED_ERROR,
+  uid,
+  adminPartyCandidates,
+  partyWithCandidates,
+  clickThroughDialog,
 };
