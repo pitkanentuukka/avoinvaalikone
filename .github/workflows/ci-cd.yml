@@ -121,7 +121,9 @@ jobs:
   # dev profile adds Mailpit, the SMTP host the backend defaults to.
   e2e-ui:
     name: E2E UI tests
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: that is 26.04, which Playwright 1.58 can't install
+    # Chromium on. Move to ubuntu-latest when Playwright is upgraded.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       ADMIN_SECRET: test-secret
