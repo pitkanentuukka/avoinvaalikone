@@ -36,7 +36,9 @@ async function expectHome(page) {
 
 /**
  * The page was loaded by Back or Forward, not restored from the back/forward
- * cache: Playwright's Chromium doesn't keep pages there. A page restored from
+ * cache: Playwright launches Chromium with --disable-back-forward-cache. If
+ * that changes, this check fails rather than the test passing vacuously.
+ * A page restored from
  * that cache would be shown as it was, which is beyond this protection by
  * design (see CLAUDE.md, Frontend).
  */
@@ -88,6 +90,19 @@ test.describe("Magic links: scrubbing, reload-only reopening, forgetting", () =>
     await expectHome(page);
     await expect(signUp).toHaveCount(0);
     expect(await storedLink(page)).toBeNull();
+  });
+
+  test("a link pasted on the home page is remembered for a reload", async ({ page, request }) => {
+    const party = await newParty(request);
+    await page.goto("/");
+    await page.getByPlaceholder("Linkki tai tunniste").fill(`http://localhost/?partyToken=${party.token}`);
+    await page.getByRole("button", { name: "Siirry", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Puolueportaali" })).toBeVisible();
+    expect(await storedLink(page)).toEqual({ view: "party", token: party.token });
+
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Puolueportaali" })).toBeVisible();
+    await expect(page.getByText(party.name, { exact: true })).toBeVisible();
   });
 
   test("header navigation forgets the link", async ({ page, request }) => {
@@ -145,12 +160,18 @@ test.describe("Magic links: scrubbing, reload-only reopening, forgetting", () =>
     expect(await storedLink(other)).toBeNull();
 
     // A tab the portal opens itself starts with a copy of its sessionStorage,
-    // but its first load isn't a reload, so it forgets the copy.
+    // but its first load isn't a reload, so it forgets the copy. The init
+    // script records the copy before the app runs, so the test fails rather
+    // than passing vacuously if Chromium stops copying.
+    await page.context().addInitScript((key) => {
+      window.__linkAtStart = sessionStorage.getItem(key);
+    }, STORAGE_KEY);
     const [popup] = await Promise.all([
       page.waitForEvent("popup"),
-      page.evaluate(() => window.open("/", "_blank")),
+      page.evaluate(() => { window.open("/", "_blank"); }),
     ]);
     await expectHome(popup);
+    expect(JSON.parse(await popup.evaluate(() => window.__linkAtStart))).toEqual({ view: "party", token: party.token });
     expect(await storedLink(popup)).toBeNull();
 
     // The original tab still has its link.
