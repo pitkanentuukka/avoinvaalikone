@@ -99,11 +99,24 @@ async function openCandidateList(page, party) {
  */
 async function clickThroughDialog(page, button, accept) {
   let message;
+  // A cancelled action must send nothing. A regression that shows the dialog
+  // but ignores its answer would still send its request, and the API checks
+  // after a cancel could run before that request lands.
+  const writes = [];
+  const onRequest = (r) => {
+    if (r.url().includes("/api/") && r.method() !== "GET") writes.push(`${r.method()} ${r.url()}`);
+  };
+  if (!accept) page.on("request", onRequest);
   page.once("dialog", async (d) => {
     message = d.message();
     await (accept ? d.accept() : d.dismiss());
   });
   await button.click();
+  if (!accept) {
+    await page.waitForTimeout(500);
+    page.off("request", onRequest);
+    expect(writes, "a cancelled action sent a request").toEqual([]);
+  }
   return message;
 }
 
@@ -183,7 +196,7 @@ test.describe("Admin UI: parties and links", () => {
     await expect(linkField(card, target)).toHaveValue(`http://localhost/?candidateToken=${newToken}`);
     expect(await candidateTokenStatus(request, target.token)).toBe(404);
     expect(await candidateTokenStatus(request, newToken)).toBe(200);
-    expect(await linkMails(request, target, newToken)).toHaveLength(1);
+    await expect.poll(async () => (await linkMails(request, target, newToken)).length, { timeout: 15_000 }).toBe(1);
     // The other candidate keeps their link.
     expect(await candidateTokenStatus(request, other.token)).toBe(200);
   });
@@ -226,10 +239,10 @@ test.describe("Admin UI: parties and links", () => {
       await expect(linkField(card, c)).toHaveValue(`http://localhost/?candidateToken=${newToken}`);
       expect(await candidateTokenStatus(request, c.token)).toBe(404);
     }
+    // Still only the sign-up email each, with any token or none.
     await page.waitForTimeout(MAIL_SETTLE_MS);
     for (const c of candidates) {
-      const newToken = now.find((x) => x.id === c.id).token;
-      expect(await linkMails(request, c, newToken)).toEqual([]);
+      expect(await mailsTo(request, c.email)).toHaveLength(1);
     }
   });
 

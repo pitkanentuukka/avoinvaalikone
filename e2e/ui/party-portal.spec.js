@@ -66,15 +66,33 @@ function candidateRow(page, candidate) {
 /** See admin-parties.spec.js: answer the dialog in a handler set up before the click. */
 async function clickThroughDialog(page, button, accept) {
   let message;
+  // A cancelled action must send nothing. A regression that shows the dialog
+  // but ignores its answer would still send its request, and the API checks
+  // after a cancel could run before that request lands.
+  const writes = [];
+  const onRequest = (r) => {
+    if (r.url().includes("/api/") && r.method() !== "GET") writes.push(`${r.method()} ${r.url()}`);
+  };
+  if (!accept) page.on("request", onRequest);
   page.once("dialog", async (d) => {
     message = d.message();
     await (accept ? d.accept() : d.dismiss());
   });
   await button.click();
+  if (!accept) {
+    await page.waitForTimeout(500);
+    page.off("request", onRequest);
+    expect(writes, "a cancelled action sent a request").toEqual([]);
+  }
   return message;
 }
 
-/** Submit, approve and publish a one-question set without approve's mass email. */
+/**
+ * Submit, approve and publish a one-question set. Publishing emails every
+ * candidate and party in the database, like approving does: keep it after
+ * the email counts in this file, or create the candidates who are counted
+ * after it.
+ */
 async function publishedQuestion(request) {
   const id = uid();
   const qs = await submitQuestionSet(request, { ngoName: `UIP-järjestö ${id}`, title: `UIP ${id}`, questions: [`UIP väittämä ${id}`] });

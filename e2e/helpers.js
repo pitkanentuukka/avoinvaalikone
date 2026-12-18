@@ -211,8 +211,14 @@ const MAILPIT = "http://localhost:8025/api/v1";
 
 /** Every email Mailpit holds for `address`, newest first: [{ subject, text }]. */
 async function mailsTo(request, address) {
-  const res = await request.get(`${MAILPIT}/search`, { params: { query: `to:"${address}"`, limit: "50" } });
-  if (!res.ok()) throw new Error(`Mailpit search failed: ${res.status()} (is the stack up with --profile dev?)`);
+  const hint = "is the stack up with `docker compose --profile dev up`?";
+  let res;
+  try {
+    res = await request.get(`${MAILPIT}/search`, { params: { query: `to:"${address}"`, limit: "50" } });
+  } catch (err) {
+    throw new Error(`Mailpit is not reachable at ${MAILPIT} (${hint}): ${err.message}`);
+  }
+  if (!res.ok()) throw new Error(`Mailpit search failed: ${res.status()} (${hint})`);
   const { messages = [] } = await res.json();
   return Promise.all(messages.map(async (m) => {
     const full = await (await request.get(`${MAILPIT}/message/${m.ID}`)).json();
