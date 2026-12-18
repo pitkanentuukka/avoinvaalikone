@@ -14,7 +14,7 @@ test.describe("Home page", () => {
     await expect(page.getByText("Löydä ehdokkaasi")).toBeVisible();
     await expect(page.getByText("Vertaile ehdokkaita")).toBeVisible();
     await expect(page.getByText("Lähetä kysymyksiä")).toBeVisible();
-    await expect(page.getByText("Vastaa kysymyksiin")).toBeVisible();
+    await expect(page.getByText("Ehdokas- ja puolueportaali")).toBeVisible();
   });
 
   test("navigation buttons work", async ({ page }) => {
