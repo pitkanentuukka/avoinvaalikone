@@ -2147,6 +2147,22 @@ function VoterView() {
     setStep("weight");
   }
 
+  // From the weight step, keeping every answer and weight (#187): the header
+  // navigation would unmount the view and lose them all for a voter who
+  // declined browser storage.
+  // The weight step is long and its links sit at the bottom: start the next
+  // step from the top, where its controls (the constituency) are.
+  function backToQuestions() {
+    setCurrentQ(Math.max(0, activeQuestions.length - 1));
+    setStep("answer");
+    window.scrollTo(0, 0);
+  }
+
+  function backToSets() {
+    setStep("select");
+    window.scrollTo(0, 0);
+  }
+
   // Every choice back to its default (#188), not only the answers: on a
   // shared computer the next voter must not start from the previous one's
   // research opt-out or set selection.
@@ -2278,7 +2294,7 @@ function VoterView() {
           </Card>
         ))}
         <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "10px" }}>
-          {hasSaved && allAnswered ? (
+          {allAnswered ? (
             <>
               <Button size="lg" onClick={() => setStep("weight")} disabled={selectedSetIds.size === 0}>
                 {t.voterContinueToResults}
@@ -2381,6 +2397,10 @@ function VoterView() {
         <div style={{ marginTop: "20px", display: "flex", gap: "12px" }}>
           <Button size="lg" onClick={finishWeighting}>{t.voterShowResults}</Button>
           <Button variant="ghost" size="lg" onClick={finishWeighting}>{t.voterSkipWeighting}</Button>
+        </div>
+        <div style={{ marginTop: "16px", display: "flex", gap: "20px", flexWrap: "wrap" }}>
+          <button onClick={backToQuestions} style={{ background: "none", border: "none", padding: 0, color: palette.textMuted, cursor: "pointer", fontSize: "13px", fontFamily: "'Source Serif 4', Georgia, serif", textDecoration: "underline" }}>{t.voterBackToQuestions}</button>
+          <button onClick={backToSets} style={{ background: "none", border: "none", padding: 0, color: palette.textMuted, cursor: "pointer", fontSize: "13px", fontFamily: "'Source Serif 4', Georgia, serif", textDecoration: "underline" }}>{t.voterBackToSets}</button>
         </div>
       </div>
     );
