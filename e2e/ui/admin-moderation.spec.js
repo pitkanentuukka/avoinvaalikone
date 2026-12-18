@@ -3,6 +3,11 @@
 // pending review, staged sets, deleting a published set and the merge tool.
 // Each test makes its own uniquely named sets and checks the outcome through
 // the API, the voter view or the NGO's email, not only the admin list.
+//
+// The stack must run as CI runs it: with Mailpit (`docker compose --profile
+// dev up`) and a NODE_ENV other than production, which Compose defaults to
+// when .env doesn't set one. In production mode the micro-cache serves the
+// set list from before a change; the beforeAll below checks both.
 const { test, expect } = require("@playwright/test");
 const {
   ADMIN_SECRET,
@@ -87,12 +92,32 @@ async function latestMailTo(request, address) {
     const res = await request.get(`${MAILPIT}/search`, { params: { query: `to:"${address}"`, limit: "1" } });
     id = (await res.json()).messages?.[0]?.ID;
     return id;
-  }, { message: `no email to ${address}`, timeout: 10_000 }).toBeTruthy();
+  // Generous: on a long-lived local database, each publish elsewhere emails
+  // every candidate, and this email may queue behind them in the SMTP pool.
+  }, { message: `no email to ${address}`, timeout: 30_000 }).toBeTruthy();
   const res = await request.get(`${MAILPIT}/message/${id}`);
   return (await res.json()).Text;
 }
 
+/** Ids of the sets voters can see. */
+async function publicSetIds(request) {
+  const { body } = await get(request, "/question-sets");
+  return body.map((s) => s.id);
+}
+
 test.describe("Admin UI: question-set moderation", () => {
+  test.beforeAll(async ({ request }) => {
+    const mailpit = await request.get(`${MAILPIT}/info`).catch(() => null);
+    if (!mailpit?.ok()) {
+      throw new Error("Mailpit is not reachable at localhost:8025: start the stack with `docker compose --profile dev up -d`");
+    }
+    await request.get("http://localhost:3000/api/question-sets");
+    const second = await request.get("http://localhost:3000/api/question-sets");
+    if (second.headers()["x-micro-cache"]) {
+      throw new Error("The backend's micro-cache is on (NODE_ENV=production): set NODE_ENV=development in .env, or run with NODE_ENV=test, and restart the stack");
+    }
+  });
+
   test.describe("pending sets", () => {
     test("rejecting a question with a reason removes it and emails the reason", async ({ page, request }) => {
       const ngoEmail = `uim-${uid()}@test.fi`;
@@ -114,12 +139,16 @@ test.describe("Admin UI: question-set moderation", () => {
       expect(after.hidden).toBe(true);
       expect(after.questions.map((q) => q.statement)).toEqual([keepQ.statement]);
 
+      // The email lists accepted questions first, then the rejected ones.
       const mail = await latestMailTo(request, ngoEmail);
-      expect(mail).toContain(rejectQ.statement);
-      expect(mail).toContain(`Syy: ${reason}`);
+      const [acceptedPart, rejectedPart] = mail.split("Hylätyt kysymykset (1):");
+      expect(rejectedPart, "the email has no rejected section").toBeDefined();
+      expect(acceptedPart).toContain(`"${keepQ.statement}"`);
+      expect(acceptedPart).not.toContain(rejectQ.statement);
+      expect(rejectedPart).toMatch(new RegExp(`1\\. "${rejectQ.statement}"\\s+Syy: ${reason}`));
     });
 
-    test("an edited statement is what voters see", async ({ page, request }) => {
+    test("an edited statement keeps its id and is published in the new wording", async ({ page, request }) => {
       const qs = await newSet(request, "Muokkaus", ["UIM muokattava", "UIM ennallaan"]);
       const [editQ, plainQ] = qs.questions;
       const edited = `UIM muokattu sanamuoto ${uid()}`;
@@ -235,6 +264,9 @@ test.describe("Admin UI: question-set moderation", () => {
       const qs = await newSet(request, "Julkaisu", ["UIM julkaistava"]);
       await reviewQuestionSet(request, qs);
 
+      // Staged sets are hidden from voters until published.
+      expect(await publicSetIds(request)).not.toContain(qs.id);
+
       await openAdmin(page);
       const card = setCard(page, "Odottaa julkaisua", qs.title);
       await card.getByRole("button", { name: "Julkaise" }).click();
@@ -243,13 +275,16 @@ test.describe("Admin UI: question-set moderation", () => {
 
       // A fresh context, so no cached set list from before publishing.
       const voterContext = await browser.newContext();
-      const voter = await voterContext.newPage();
-      await voter.goto("/");
-      await voter.getByRole("button", { name: "Äänestäjä" }).click();
-      await voter.getByRole("button", { name: "Älä tallenna" }).click();
-      await expect(voter.getByText("Valitse aiheet")).toBeVisible();
-      await expect(voter.getByText(qs.title, { exact: true })).toBeVisible();
-      await voterContext.close();
+      try {
+        const voter = await voterContext.newPage();
+        await voter.goto("/");
+        await voter.getByRole("button", { name: "Äänestäjä" }).click();
+        await voter.getByRole("button", { name: "Älä tallenna" }).click();
+        await expect(voter.getByText("Valitse aiheet")).toBeVisible();
+        await expect(voter.getByText(qs.title, { exact: true })).toBeVisible();
+      } finally {
+        await voterContext.close();
+      }
     });
   });
 
