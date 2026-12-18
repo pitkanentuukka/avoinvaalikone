@@ -149,11 +149,10 @@ jobs:
             sleep 2
           done
           echo "Stack failed to start"
-          docker compose logs --no-color
           exit 1
 
       - name: Run E2E UI tests
-        run: npm run test:e2e:ui
+        run: npm run test:e2e:ui -- --trace=retain-on-failure
 
       - name: Stack logs on failure
         if: failure()

@@ -133,14 +133,16 @@ test.describe("Candidate and party portal UI", () => {
     await page.goto(`/?candidateToken=${candidate.token}`);
     await page.getByPlaceholder("esim. Matti Meikäläinen").fill("Unsaved Ehdokas 2");
 
-    // click() doesn't return while the confirm dialog is open, so start it
-    // without awaiting, dismiss the dialog, and only then await the click.
-    const dialog = page.waitForEvent("dialog");
-    const click = page.getByRole("button", { name: "Etusivu" }).click();
-    const d = await dialog;
-    expect(d.message()).toContain("tallentamattomia muutoksia");
-    await d.dismiss();
-    await click;
+    // click() doesn't return while the confirm dialog is open, so the handler
+    // dismisses it; without a dialog, message stays undefined and the
+    // assertion fails.
+    let message;
+    page.once("dialog", async (d) => {
+      message = d.message();
+      await d.dismiss();
+    });
+    await page.getByRole("button", { name: "Etusivu" }).click();
+    expect(message).toContain("tallentamattomia muutoksia");
     await expect(page.getByPlaceholder("esim. Matti Meikäläinen")).toHaveValue("Unsaved Ehdokas 2");
   });
 
