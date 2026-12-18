@@ -6,7 +6,7 @@ Tämä ohje kertoo, miten löydät sinulle sopivimman ehdokkaan vaalikoneemme av
 
 ## Miten vaalikone toimii?
 
-Vastaat samoihin väittämiin kuin ehdokkaat. Kun olet valmis, vaalikone vertaa vastauksiasi kaikkien ehdokkaiden vastauksiin ja näyttää, kenen kanssa olet eniten samaa mieltä. Tulos esitetään prosenttilukuna: mitä suurempi, sitä lähempänä ehdokkaan ajatukset ovat omiasi.
+Vastaat samoihin väittämiin kuin ehdokkaat. Kun olet valmis, vaalikone vertaa vastauksiasi kaikkien ehdokkaiden vastauksiin ja näyttää, kenen kanssa olet eniten samaa mieltä. Tulos esitetään lukuna −100:sta +100:aan: mitä suurempi, sitä lähempänä ehdokkaan ajatukset ovat omiasi.
 
 Vaalikoneen käyttö on ilmaista eikä vaadi rekisteröitymistä.
 
@@ -83,11 +83,12 @@ Jos et halua painottaa, klikkaa **Ohita painotus** — kaikki kysymykset vaikutt
 
 ## Vaihe 5 — Tulokset
 
-Tulossivulla ehdokkaat on listattu yhteensopivuusprosentin mukaan, sopivin ensin.
+Tulossivulla ehdokkaat on listattu yhteensopivuuden mukaan, sopivin ensin.
 
 **Ehdokaskortin tiedot:**
 - Nimi, puolue ja vaalipiiri
-- Prosenttiluku kertoo, kuinka samaa mieltä ehdokas on kanssasi valitsemissasi kysymyksissä
+- Luku −100…+100 kertoo, kuinka samaa mieltä ehdokas on kanssasi valitsemissasi kysymyksissä: +100 tarkoittaa samoja vastauksia kaikkiin, −100 päinvastaisia ja 0 sitä, että samanmielisyyttä ja erimielisyyttä on yhtä paljon
+- Kysymys, johon ehdokas ei ole vastannut, vetää lukua kohti nollaa: se ei kerro ehdokkaan kannasta mitään. Siksi kortissa näkyy myös, moneenko kysymykseesi ehdokas on vastannut
 - Klikkaa korttia avataksesi yksityiskohtaisen vertailun
 
 **Yksityiskohtainen vertailu (avaamalla kortti):**

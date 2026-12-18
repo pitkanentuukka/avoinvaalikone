@@ -58,8 +58,8 @@ test.describe("Voter quiz UI", () => {
     await expect(page.getByText("Tuloksesi")).toBeVisible();
     // Our candidate should appear
     await expect(page.getByText("UI Match Candidate").first()).toBeVisible();
-    // Match percentage should be visible
-    await expect(page.getByText("%").first()).toBeVisible();
+    // The match score (−100…+100, e.g. "+60", "−40" or "0") should be visible
+    await expect(page.getByText(/^(?:[+\u2212]\d{1,3}|0)$/).first()).toBeVisible();
   });
 
   test("consent: allow storage saves to localStorage", async ({ page }) => {

@@ -281,10 +281,10 @@ Question UUIDs in `answers` and `weights` must be **lowercase**, as the API retu
 
 **Match algorithm:** For each question the voter answered:
 ```
-similarity = 1 - |voterValue - candidateValue| / 4   (0 if the candidate skipped it)
-weighted   = similarity × (weight + 1)
+agreement = 1 - |voterValue - candidateValue| / 2   (0 if the candidate skipped it)
+weighted  = agreement × (weight + 1)
 ```
-The weighted similarities are averaged over all of the voter's questions and returned as a percentage. A skipped question counts as full disagreement, so a candidate cannot reach a high match by answering only a few questions.
+Agreement is +1 for the same answer, 0 for answers two steps apart and −1 for opposite ends of the scale. The weighted agreements are averaged over all of the voter's questions and returned as `match`, from −100 to +100. A skipped question counts as 0: it pulls the score toward 0 rather than counting as disagreement, but it still counts toward the total, so a candidate cannot reach a high match by answering only a few questions.
 
 **Response:** `{ sessionId, questionCount, results: [...] }`. `questionCount` is the number of the voter's questions that were scored. Results are sorted by `match` descending, then `answeredCount` descending (how many of the `questionCount` questions the candidate answered), then by name. Each result includes the candidate's answers for comparison. The `sessionId` is also used to store voter responses anonymously for analytics. Only the scored questions are stored, so a session is the questionnaire that was matched; answers to sets outside `questionSetIds` are not recorded. It is `null` when the voter opted out of research (`includeInResearch: false`) or none of the voter's questions were scored; otherwise the session is recorded even if no candidate matched.
 

@@ -6,6 +6,7 @@ import { createApi, errorText, isTransientError } from "./api";
 import { cleanToken, readInitialLink, rememberLink, tokenLinkFromParams } from "./tokenLinks";
 import { answeredCount, distinctQuestions } from "./questions";
 import { newMatchSubmission, runMatch } from "./voterMatch";
+import { formatMatch, matchTone, scoreBarSegment } from "./matchScore";
 import { answersFromProfile, reconcileAnswers } from "./candidateAnswers";
 import voterGuideContent from "./guides/voter-guide.md?raw";
 import candidateGuideContent from "./guides/candidate-guide.md?raw";
@@ -283,6 +284,22 @@ function Field({ label, required, children }) {
     <div>
       <label htmlFor={id} style={labelStyle}>{label}{required && <span aria-hidden="true"> *</span>}</label>
       {children(id)}
+    </div>
+  );
+}
+
+// A match score from −100 to +100 as a bar that grows from a centre mark: right
+// for agreement, left for disagreement. The score itself is shown as text next
+// to it, so the bar is hidden from screen readers.
+function ScoreBar({ score, color }) {
+  const { left, width } = scoreBarSegment(score);
+  return (
+    <div aria-hidden="true" style={{ position: "relative", width: "100%", height: "10px", background: palette.surfaceAlt, borderRadius: "5px", overflow: "hidden" }}>
+      <div style={{
+        position: "absolute", top: 0, left: `${left}%`, width: `${width}%`, height: "100%", background: color,
+        transition: "left 0.6s cubic-bezier(0.4, 0, 0.2, 1), width 0.6s cubic-bezier(0.4, 0, 0.2, 1)",
+      }} />
+      <div style={{ position: "absolute", top: 0, left: "50%", width: "2px", marginLeft: "-1px", height: "100%", background: palette.textLight }} />
     </div>
   );
 }
@@ -2431,7 +2448,7 @@ function VoterView() {
       {results.length === 0 && <p style={{ color: palette.textLight }}>{t.voterNoCandidates}</p>}
       {results.map((c) => {
         const isExpanded = expandedCandidate === c.id;
-        const matchColor = c.match >= 75 ? palette.accent : c.match >= 50 ? palette.warn : palette.danger;
+        const matchColor = { good: palette.accent, mixed: palette.warn, poor: palette.danger }[matchTone(c.match)];
         return (
           <Card key={c.id} style={{ marginBottom: "12px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "16px", cursor: "pointer" }} onClick={() => {
@@ -2444,7 +2461,7 @@ function VoterView() {
             }}>
               <div style={{ position: "relative", flexShrink: 0 }}>
                 <Avatar src={c.photoUrl} name={c.name} size={52} />
-                <div style={{ position: "absolute", bottom: -4, right: -4, background: matchColor, color: "#fff", fontWeight: 800, fontSize: "11px", borderRadius: "10px", padding: "2px 6px", border: `2px solid ${palette.surface}` }}>{c.match}%</div>
+                <div style={{ position: "absolute", bottom: -4, right: -4, background: matchColor, color: "#fff", fontWeight: 800, fontSize: "11px", borderRadius: "10px", padding: "2px 6px", border: `2px solid ${palette.surface}` }}>{formatMatch(c.match)}</div>
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px", flexWrap: "wrap" }}>
@@ -2462,7 +2479,7 @@ function VoterView() {
                     }}>{t.profileButton}</button>
                   )}
                 </div>
-                <ProgressBar value={c.match} color={matchColor} />
+                <ScoreBar score={c.match} color={matchColor} />
               </div>
               <span style={{ color: palette.textLight, fontSize: "20px", flexShrink: 0 }}>{isExpanded ? "−" : "+"}</span>
             </div>
@@ -2474,8 +2491,8 @@ function VoterView() {
                 {activeQuestions.map((q) => {
                   const ca = c.answers?.[q.id];
                   const va = voterAnswers[q.id];
-                  // A question the candidate skipped counts as full disagreement in
-                  // the match, so show it rather than leaving the score unexplained.
+                  // A question the candidate skipped pulls the match toward 0, so
+                  // show it rather than leaving the score unexplained.
                   if (!ca && va === undefined) return null;
                   const agree = ca && ca.value === va;
                   const close = ca && Math.abs(ca.value - va) <= 1;
