@@ -43,7 +43,10 @@ function scoreCandidate(answers, weights, questionIds, candidateAnswers) {
     answeredCount++;
   }
 
-  const match = totalWeight > 0 ? roundSymmetric((weightedScore / totalWeight) * 100) : 0;
+  // Multiply before dividing: weightedScore is a multiple of 0.5, so
+  // weightedScore * 100 is an exact integer and an exact half stays exact
+  // ((11.5 / 20) * 100 would be 57.49999999999999).
+  const match = totalWeight > 0 ? roundSymmetric((weightedScore * 100) / totalWeight) : 0;
   return { match, answeredCount };
 }
 
@@ -56,7 +59,7 @@ function roundSymmetric(x) {
 // Sort order for match results: best match first, then the candidate who
 // answered more of the voter's questions, then by name (and id, for namesakes)
 // so equal results always come out in the same order. Ranking uses the rounded
-// match the voter sees, so two candidates shown at the same percentage are
+// match the voter sees, so two candidates shown with the same score are
 // ordered by coverage rather than by a difference the voter can't see.
 function compareResults(a, b) {
   return b.match - a.match

@@ -96,6 +96,20 @@ describe("scoreCandidate", () => {
     expect(scoreCandidate({ [Q1]: 1, [Q2]: 2 }, weights, [Q1, Q2], { [Q1]: { value: 4 } }).match).toBe(-13);
   });
 
+  // (11.5 / 20) * 100 is 57.49999999999999 in floating point; dividing after
+  // multiplying keeps the exact half.
+  test("an exact half rounds away from zero despite floating point", () => {
+    const ids = ["h1", "h2", "h3", "h4", "l1", "l2", "l3", "l4"];
+    const weights = { h1: 3, h2: 3, h3: 3, h4: 3, l1: 0, l2: 0, l3: 0, l4: 0 }; // factors 4 and 1
+    const answers = { h1: 2, h2: 2, h3: 2, h4: 2, l1: 0, l2: 0, l3: 0, l4: 0 };
+    // +1·4 ×3, 0·4 (two steps), −0.5·1 (three steps), 0·1 ×3 → 11.5 / 20 = +57.5
+    const cAnswers = {
+      h1: { value: 2 }, h2: { value: 2 }, h3: { value: 2 }, h4: { value: 0 },
+      l1: { value: 3 }, l2: { value: 2 }, l3: { value: 2 }, l4: { value: 2 },
+    };
+    expect(scoreCandidate(answers, weights, ids, cAnswers).match).toBe(58);
+  });
+
   test("a score that rounds to zero from below is 0, not −0", () => {
     // One answer three steps away (−0.5) among 101 questions → −0.495
     const ids = Array.from({ length: 101 }, (_, i) => `q${i}`);

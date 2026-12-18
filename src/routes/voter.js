@@ -25,7 +25,7 @@ const router = Router();
  * it.
  *
  * Returns { sessionId, questionCount, results }: candidates ranked by match
- * percentage. questionCount is how many of the voter's questions were scored;
+ * score (−100…+100). questionCount is how many of the voter's questions were scored;
  * each result's answeredCount is how many of those the candidate answered.
  * sessionId is null when includeInResearch is false or none of the voter's
  * questions were scored; otherwise it is set even if no candidate matched.
@@ -103,8 +103,8 @@ router.post("/match", async (req, res, next) => {
     // join table rather than a column on questions (which avoids duplicate rows
     // when a question is shared by multiple selected sets). Only those questions
     // are scored: localStorage also keeps answers to sets the voter has since
-    // deselected, and every question scored counts against candidates who
-    // skipped it. For the same reason they are left out of the research
+    // deselected, and every question scored pulls the score of candidates who
+    // skipped it toward 0. For the same reason they are left out of the research
     // session.
     const hasSetFilter = Array.isArray(questionSetIds) && questionSetIds.length > 0;
     const { rows: existingRows } = hasSetFilter

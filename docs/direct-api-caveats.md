@@ -51,8 +51,8 @@ When the request has no `questionSetIds`, every question in `answers` that
 exists in the database is scored. That includes questions that belong only to
 hidden, pending or rejected sets. With `questionSetIds`, the membership check
 doesn't look at set status or visibility either. A question the voter answered
-but a candidate skipped counts as full disagreement, so each such question
-lowers every candidate's match. Candidates can't see unpublished questions, so
+but a candidate skipped counts as 0, so each such question pulls every
+candidate's match toward 0. Candidates can't see unpublished questions, so
 almost none of them will have answered one.
 
 **Why the frontend is unaffected:** it always sends `questionSetIds`. On load it
