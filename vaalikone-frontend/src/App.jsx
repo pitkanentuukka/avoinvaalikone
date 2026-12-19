@@ -6,6 +6,7 @@ import { createApi, errorText, isTransientError } from "./api";
 import { cleanToken, readInitialLink, rememberLink, tokenLinkFromParams } from "./tokenLinks";
 import { answeredCount, distinctQuestions } from "./questions";
 import { newMatchSubmission, runMatch } from "./voterMatch";
+import { formatMatch, matchTone, scoreBarSegment } from "./matchScore";
 import { answersFromProfile, reconcileAnswers } from "./candidateAnswers";
 import voterGuideContent from "./guides/voter-guide.md?raw";
 import candidateGuideContent from "./guides/candidate-guide.md?raw";
@@ -286,6 +287,28 @@ function Field({ label, required, children }) {
     </div>
   );
 }
+
+// A match score from −100 to +100 as a bar that grows from a centre mark: right
+// for agreement, left for disagreement. The score itself is shown as text next
+// to it, so the bar is hidden from screen readers.
+function ScoreBar({ score, color }) {
+  const { left, width } = scoreBarSegment(score);
+  return (
+    <div aria-hidden="true" style={{ position: "relative", width: "100%", height: "10px", background: palette.surfaceAlt, borderRadius: "5px", overflow: "hidden" }}>
+      <div style={{
+        position: "absolute", top: 0, left: `${left}%`, width: `${width}%`, height: "100%", background: color,
+        transition: "left 0.6s cubic-bezier(0.4, 0, 0.2, 1), width 0.6s cubic-bezier(0.4, 0, 0.2, 1)",
+      }} />
+      <div style={{ position: "absolute", top: 0, left: "50%", width: "2px", marginLeft: "-1px", height: "100%", background: palette.textLight }} />
+    </div>
+  );
+}
+
+// Hides text visually but keeps it for screen readers.
+const srOnly = {
+  position: "absolute", width: "1px", height: "1px", padding: 0, margin: "-1px",
+  overflow: "hidden", clip: "rect(0, 0, 0, 0)", whiteSpace: "nowrap", border: 0,
+};
 
 function ProgressBar({ value, max = 100, color = palette.accent }) {
   return (
@@ -2431,7 +2454,7 @@ function VoterView() {
       {results.length === 0 && <p style={{ color: palette.textLight }}>{t.voterNoCandidates}</p>}
       {results.map((c) => {
         const isExpanded = expandedCandidate === c.id;
-        const matchColor = c.match >= 75 ? palette.accent : c.match >= 50 ? palette.warn : palette.danger;
+        const matchColor = { good: palette.accent, mixed: palette.warn, poor: palette.danger }[matchTone(c.match)];
         return (
           <Card key={c.id} style={{ marginBottom: "12px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "16px", cursor: "pointer" }} onClick={() => {
@@ -2444,7 +2467,7 @@ function VoterView() {
             }}>
               <div style={{ position: "relative", flexShrink: 0 }}>
                 <Avatar src={c.photoUrl} name={c.name} size={52} />
-                <div style={{ position: "absolute", bottom: -4, right: -4, background: matchColor, color: "#fff", fontWeight: 800, fontSize: "11px", borderRadius: "10px", padding: "2px 6px", border: `2px solid ${palette.surface}` }}>{c.match}%</div>
+                <div style={{ position: "absolute", bottom: -4, right: -4, background: matchColor, color: "#fff", fontWeight: 800, fontSize: "11px", borderRadius: "10px", padding: "2px 6px", border: `2px solid ${palette.surface}` }}><span style={srOnly}>{t.voterMatchScore} </span><span>{formatMatch(c.match)}</span></div>
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px", flexWrap: "wrap" }}>
@@ -2462,7 +2485,7 @@ function VoterView() {
                     }}>{t.profileButton}</button>
                   )}
                 </div>
-                <ProgressBar value={c.match} color={matchColor} />
+                <ScoreBar score={c.match} color={matchColor} />
               </div>
               <span style={{ color: palette.textLight, fontSize: "20px", flexShrink: 0 }}>{isExpanded ? "−" : "+"}</span>
             </div>
@@ -2474,8 +2497,9 @@ function VoterView() {
                 {activeQuestions.map((q) => {
                   const ca = c.answers?.[q.id];
                   const va = voterAnswers[q.id];
-                  // A question the candidate skipped counts as full disagreement in
-                  // the match, so show it rather than leaving the score unexplained.
+                  // A question the candidate skipped pulls the match toward 0, so
+                  // show it (in grey: it is no information, not disagreement)
+                  // rather than leaving the score unexplained.
                   if (!ca && va === undefined) return null;
                   const agree = ca && ca.value === va;
                   const close = ca && Math.abs(ca.value - va) <= 1;
@@ -2485,7 +2509,7 @@ function VoterView() {
                       <div style={{ fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>{q.statement}</div>
                       <div style={{ display: "flex", gap: "16px", fontSize: "13px", flexWrap: "wrap" }}>
                         <span style={{ color: palette.textMuted }}>{t.voterYou}: <strong style={{ color: palette.text }}>{labels[va]}</strong></span>
-                        <span style={{ color: agree ? palette.accent : close ? palette.warn : palette.danger }}>
+                        <span style={{ color: !ca ? palette.textLight : agree ? palette.accent : close ? palette.warn : palette.danger }}>
                           {t.voterCandidate}: <strong>{ca ? labels[ca.value] : t.voterCandidateNoAnswer}</strong>{agree && " ✓"}
                         </span>
                       </div>
