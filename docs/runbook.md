@@ -54,7 +54,7 @@ token, and a wrong token counts toward the admin rate limit). Errors: Sentry (ba
 
 ## Election-night checklist
 
-- [ ] `scripts/verify-edge-cache.sh` passes (CF-Cache-Status: HIT, also with a new query string)
+- [ ] `scripts/verify-edge-cache.sh` passes (the edge serves both paths from cache, also with a new query string)
 - [ ] Latest nightly dump exists in the backup bucket (`postgres/vaalikone-<yesterday>.dump`); take a fresh manual one: `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backup backup.sh`
 - [ ] Restore drill done in the weeks before the election (date: ____), not tonight ([scripts/backup/restore.md](../scripts/backup/restore.md#restore-drill))
 - [ ] Email goes out: backend logs show `SMTP-yhteys toimii`, and a re-sent candidate link arrives (not in spam)

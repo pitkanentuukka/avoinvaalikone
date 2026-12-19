@@ -73,9 +73,11 @@ introduces.
   path.
 - `scripts/verify-edge-cache.sh [host]` checks that the edge rule is actually
   active (two requests each to `/api/question-sets` and `/api/candidates`;
-  the second must be `cf-cache-status: HIT`, and a request with a never-seen
-  query string must find the cached entry, since the edge must ignore the
-  query string: the rule's cache key, or on the Free plan URL Rewrite Rules).
+  the second must be `cf-cache-status: HIT`, or a stale status such as
+  `UPDATING` after a first HIT, if the entry expired between them; and a
+  request with a never-seen query string must find the cached entry, since
+  the edge must ignore the query string: the rule's cache key, or on the Free
+  plan URL Rewrite Rules).
   It runs in CI after deploy as a **warning** (never fails the deploy) and
   belongs in the election-night checklist, because the Cache Rule is manual
   dashboard state that disappears silently if the zone is recreated.
