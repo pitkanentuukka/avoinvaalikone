@@ -38,6 +38,15 @@ async function patch(request, path, headers = {}) {
   return { res, body: await res.json() };
 }
 
+/** PATCH JSON and return parsed body. */
+async function patchJson(request, path, body, headers = {}) {
+  const res = await request.patch(`${API}${path}`, {
+    data: body,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
+  return { res, body: await res.json() };
+}
+
 /** DELETE and return parsed body. */
 async function del(request, path, headers = {}) {
   const res = await request.delete(`${API}${path}`, { headers });
@@ -88,6 +97,36 @@ async function approveQuestionSet(request, id) {
     `/admin/question-sets/${id}/approve`,
     adminHeaders()
   );
+  return body;
+}
+
+/**
+ * Review a pending question set via admin API, as the admin panel's
+ * "Päätä arvostelu" does. `reviews` defaults to accepting every question.
+ * A set with questions left ends up approved but hidden ("Odottaa julkaisua").
+ */
+async function reviewQuestionSet(request, qs, reviews) {
+  const { res, body } = await patchJson(
+    request,
+    `/admin/question-sets/${qs.id}/review`,
+    { reviews: reviews || qs.questions.map((q) => ({ questionId: q.id, rejected: false })) },
+    adminHeaders()
+  );
+  if (!res.ok()) throw new Error(`review failed: ${res.status()} ${JSON.stringify(body)}`);
+  return body;
+}
+
+/** Make an approved set visible to voters via admin API ("Julkaise"). */
+async function unhideQuestionSet(request, id) {
+  const { res, body } = await patch(request, `/admin/question-sets/${id}/unhide`, adminHeaders());
+  if (!res.ok()) throw new Error(`unhide failed: ${res.status()} ${JSON.stringify(body)}`);
+  return body;
+}
+
+/** Every question set with its questions, as the admin panel sees them. */
+async function adminQuestionSets(request) {
+  const { res, body } = await get(request, "/admin/question-sets", adminHeaders());
+  if (!res.ok()) throw new Error(`admin set list failed: ${res.status()}`);
   return body;
 }
 
@@ -310,6 +349,9 @@ module.exports = {
   createParty,
   submitQuestionSet,
   approveQuestionSet,
+  reviewQuestionSet,
+  unhideQuestionSet,
+  adminQuestionSets,
   createCandidate,
   saveAnswers,
   voterMatch,

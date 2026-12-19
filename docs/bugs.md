@@ -153,3 +153,51 @@ handler, which closes the connection.
 - **Possible fix:** `if (res.headersSent) return next(err);` at the top of the
   handler.
 - **Found:** review of PR #240 (#229).
+
+## Admin: the pending card's "✓ Hyväksytty" is a button that does nothing
+
+**Where:** the pending question rows in `AdminView` (`vaalikone-frontend/src/App.jsx`)
+
+Each pending question shows "✓ Hyväksytty" as a `<button onClick={() => {}}>`.
+It only labels the default state (every question starts accepted), but it
+looks and announces itself as a control. Also, the card's "Päätä arvostelu"
+and "Poista" share `loading={actionLoading === qs.id}`, so both spin while
+either runs.
+
+1. **Steps:** open a pending set in the admin panel and click "✓ Hyväksytty";
+   or click "Päätä arvostelu".
+2. **Expected:** "✓ Hyväksytty" is a status label (or a real toggle with
+   `aria-pressed`); only the clicked button spins.
+3. **Actual:** the click does nothing, and a screen reader reads it as a
+   button. Both buttons spin.
+
+- **Likelihood:** certain, but it only confuses.
+- **Severity:** negligible. Nothing is saved wrong. Because "Hyväksy" matched
+  this button as a substring, an e2e test passed without approving anything
+  until #263.
+- **Possible fix:** render the label as a `<span>`; give each button its own
+  loading key.
+- **Found:** review of the PR for #263.
+
+## E2E: a long-lived local database slows the admin UI tests down
+
+**Where:** `e2e/ui/ngo.spec.js`, `e2e/ui/admin-moderation.spec.js`, and the
+duplicate picker in `AdminView`
+
+The UI specs never clean up. `ngo.spec.js` leaves 2 pending sets per run, and
+`admin-moderation.spec.js` about 12 approved questions. Every pending question
+renders a picker with one option per approved question in the database, so
+the admin page grows roughly as pending questions × approved questions.
+
+1. **Steps:** run `npm run test:e2e:ui` many times against the same local
+   Compose database.
+2. **Expected:** the admin tests take about as long each time.
+3. **Actual:** the admin page renders ever more options, and the admin tests
+   slow down; eventually one may time out.
+
+- **Likelihood:** low. Only after many local runs; CI starts with a fresh
+  database.
+- **Severity:** low. Only test speed; `docker compose down -v` resets it.
+- **Possible fix:** have the specs delete the sets they create (admin API), or
+  reject leftover `UI`/`UIM` sets in a global setup.
+- **Found:** review of the PR for #263.
