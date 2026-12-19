@@ -30,6 +30,51 @@ older one's response replaces the newer one's.
   than the latest request.
 - **Found:** review of PR #236 (#225).
 
+## Email: the log row is lost for a candidate deleted mid-send
+
+**Where:** `deliver()` in `src/email.js` (the `email_log` insert)
+
+Approving or publishing a set emails every candidate in the background. If
+a candidate is removed (by their party, or with the whole party) while their
+email is still queued or being sent, the log insert that follows fails on
+the foreign key to the deleted candidate.
+
+1. **Steps:** publish a set (or send every candidate their link from the
+   admin panel) while many emails are queued in the SMTP pool; remove one
+   of the candidates before their send finishes.
+2. **Expected:** the attempt is recorded, or the send is skipped.
+3. **Actual:** the email may go out, but the insert fails and is only logged
+   ("Sähköpostilokin kirjaus epäonnistui"); there is no record of it.
+
+- **Likelihood:** low. It needs a removal during a bulk send.
+- **Severity:** low. Log noise and a missing audit row; the candidate is
+  gone anyway.
+- **Possible fix:** skip the log row (or log it without the candidate id)
+  when the candidate no longer exists.
+- **Found:** review of PR #271 (#265).
+
+## Email: a bulk notification can carry a link rotated meanwhile
+
+**Where:** the approve and unhide routes in `src/routes/questionSets.js`
+
+Approval and publish notifications read every candidate's and party's
+token once, then send in the background. A link rotated in between still
+goes out in its old form: a candidate's answering link, or a party's
+portal link.
+
+1. **Steps:** approve or publish a set while many emails are queued; rotate
+   a candidate's link (one, or the party's all) or the party token before
+   that email is sent.
+2. **Expected:** the email carries the current link, or none.
+3. **Actual:** it carries the revoked one, which answers "invalid link".
+
+- **Likelihood:** low. It needs a rotation during a bulk send.
+- **Severity:** low. Nothing leaks (the old token no longer works); the
+  candidate asks for their link again.
+- **Possible fix:** read the token when each email is sent, not when the
+  batch starts.
+- **Found:** review of PR #271 (#265).
+
 ## Admin: text typed during a slow party creation is erased
 
 **Where:** `addParty()` in `AdminView` (`vaalikone-frontend/src/App.jsx`)
