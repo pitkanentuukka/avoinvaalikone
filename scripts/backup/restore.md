@@ -33,8 +33,32 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backup \
   rm -rf /backups/restore
 ```
 
-Sanity check after restore: `curl -s localhost:3000/api/health` from a backend
-container, then spot-check `SELECT count(*) FROM candidates;` matches expectations.
+Sanity check after restore:
+
+```bash
+# Every backend replica should show "Up … (healthy)" within about a minute
+# ("health: starting" until then; the healthcheck probes /api/health every
+# 30 s). "Restarting" means it is crash-looping, in its migrations or at
+# startup; "(unhealthy)" means it is up but not answering, which Docker
+# doesn't restart. For either, see
+# `docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail 50 backend`.
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps backend
+
+# One replica's answer, directly. A backend answers only after its migrations
+# have run: the container runs them before starting the server. /api/health
+# itself doesn't query the database. The image has busybox wget, as its
+# healthcheck uses, but no curl. "Connection refused" means the server isn't
+# up yet (starting, or waiting for another replica's migrations): repeat in a
+# few seconds. Docker's "is restarting" error means the crash loop above.
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend \
+  wget -qO- http://localhost:3000/api/health
+
+# The candidate count should be non-zero and close to the last count you
+# knew of. For the dump's exact figure, restore the same dump in the drill
+# below.
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backup \
+  sh -c 'psql "$DATABASE_URL" -c "SELECT count(*) FROM candidates"'
+```
 
 ## Restore drill
 
