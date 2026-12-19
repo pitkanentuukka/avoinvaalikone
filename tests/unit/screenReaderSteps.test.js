@@ -56,7 +56,7 @@ describe("every voter step announces itself", () => {
   steps.results = voter.slice(voter.lastIndexOf("\n  return ("));
 
   test("the steps are found", () => {
-    expect(Object.keys(steps)).toEqual(expect.arrayContaining(["match-failed", "consent", "select", "answer", "weight", "results"]));
+    expect(Object.keys(steps)).toEqual(expect.arrayContaining(["load-failed", "match-failed", "consent", "select", "answer", "weight", "results"]));
   });
 
   // Every step but the answer step (below), so a new one can't slip past.
