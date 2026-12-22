@@ -50,8 +50,17 @@ describe("POST /api/voter/match — algorithm", () => {
     expect(res.body.results[0].match).toBe(100);
   });
 
-  test("opposite answers (0 vs 4) → match = 0", async () => {
+  test("opposite answers (0 vs 4) → match = −100", async () => {
     setupDb([{ candidate_id: CANDIDATE_ID, question_id: VALID_UUID, value: 4, explanation: "" }]);
+    const res = await request(app)
+      .post("/api/voter/match")
+      .send({ answers: { [VALID_UUID]: 0 } });
+    expect(res.status).toBe(200);
+    expect(res.body.results[0].match).toBe(-100);
+  });
+
+  test("diff = 2, one question → match = 0", async () => {
+    setupDb([{ candidate_id: CANDIDATE_ID, question_id: VALID_UUID, value: 2, explanation: "" }]);
     const res = await request(app)
       .post("/api/voter/match")
       .send({ answers: { [VALID_UUID]: 0 } });
@@ -59,19 +68,10 @@ describe("POST /api/voter/match — algorithm", () => {
     expect(res.body.results[0].match).toBe(0);
   });
 
-  test("diff = 2, one question → match = 50", async () => {
-    setupDb([{ candidate_id: CANDIDATE_ID, question_id: VALID_UUID, value: 2, explanation: "" }]);
-    const res = await request(app)
-      .post("/api/voter/match")
-      .send({ answers: { [VALID_UUID]: 0 } });
-    expect(res.status).toBe(200);
-    expect(res.body.results[0].match).toBe(50);
-  });
-
   test("weight=3 on matching q, weight=0 on differing q → weighted result", async () => {
-    // Q1: voter=2, cand=2 (same), weight=3 → factor=4, similarity=1 → contributes 4
-    // Q2: voter=0, cand=4 (diff=4), weight=0 → factor=1, similarity=0 → contributes 0
-    // total = 4/(4+1) = 0.8 = 80%
+    // Q1: voter=2, cand=2 (same), weight=3 → factor=4, agreement=+1 → contributes +4
+    // Q2: voter=0, cand=4 (diff=4), weight=0 → factor=1, agreement=−1 → contributes −1
+    // total = 3/(4+1) = 0.6 → 60
     db.query.mockResolvedValueOnce({ rows: [{ id: VALID_UUID }, { id: VALID_UUID2 }] }); // questions that still exist
     db.query.mockResolvedValueOnce({
       rows: [
@@ -91,24 +91,24 @@ describe("POST /api/voter/match — algorithm", () => {
         weights: { [VALID_UUID]: 3, [VALID_UUID2]: 0 },
       });
     expect(res.status).toBe(200);
-    expect(res.body.results[0].match).toBe(80);
+    expect(res.body.results[0].match).toBe(60);
   });
 
   test("no weights at all → plain average", async () => {
-    // voter=4, cand=2, diff=2, similarity=0.5 → score=0.5=50%
+    // voter=4, cand=2, diff=2, agreement=0 → 0
     setupDb([{ candidate_id: CANDIDATE_ID, question_id: VALID_UUID, value: 2, explanation: "" }]);
     const res = await request(app)
       .post("/api/voter/match")
       .send({ answers: { [VALID_UUID]: 4 } }); // no weights
     expect(res.status).toBe(200);
-    expect(res.body.results[0].match).toBe(50);
+    expect(res.body.results[0].match).toBe(0);
   });
 
   // The weighting UI shows "somewhat important" (weight 1) as selected for every
   // question the voter hasn't touched, and only sends weights the voter clicked.
   // A missing weight must therefore count exactly like an explicit 1.
   function setupTwoQuestions() {
-    // Q1: voter=2, cand=2 → similarity 1; Q2: voter=0, cand=4 → similarity 0
+    // Q1: voter=2, cand=2 → agreement +1; Q2: voter=0, cand=4 → agreement −1
     db.query.mockResolvedValueOnce({ rows: [{ id: VALID_UUID }, { id: VALID_UUID2 }] });
     db.query.mockResolvedValueOnce({
       rows: [
@@ -123,7 +123,7 @@ describe("POST /api/voter/match — algorithm", () => {
   }
 
   test("missing weight counts the same as the displayed default (weight 1)", async () => {
-    // Q1 explicit weight 1 → factor 2; Q2 untouched → factor 2 → 2/4 = 50%
+    // Q1 explicit weight 1 → factor 2; Q2 untouched → factor 2 → (2 − 2)/4 = 0
     setupTwoQuestions();
     const res = await request(app)
       .post("/api/voter/match")
@@ -132,11 +132,11 @@ describe("POST /api/voter/match — algorithm", () => {
         weights: { [VALID_UUID]: 1 },
       });
     expect(res.status).toBe(200);
-    expect(res.body.results[0].match).toBe(50);
+    expect(res.body.results[0].match).toBe(0);
   });
 
   test("string weights are read like numbers (\"0\" stays 0)", async () => {
-    // Q1 weight "0" → factor 1; Q2 weight "1" → factor 2 → 1/3 = 33%
+    // Q1 weight "0" → factor 1; Q2 weight "1" → factor 2 → (1 − 2)/3 → −33
     setupTwoQuestions();
     const res = await request(app)
       .post("/api/voter/match")
@@ -145,11 +145,11 @@ describe("POST /api/voter/match — algorithm", () => {
         weights: { [VALID_UUID]: "0", [VALID_UUID2]: "1" },
       });
     expect(res.status).toBe(200);
-    expect(res.body.results[0].match).toBe(33);
+    expect(res.body.results[0].match).toBe(-33);
   });
 
   test("explicit weight 0 ('not important') is not replaced by the default", async () => {
-    // Q1 weight 0 → factor 1; Q2 untouched → factor 2 → 1/3 = 33%
+    // Q1 weight 0 → factor 1; Q2 untouched → factor 2 → (1 − 2)/3 → −33
     setupTwoQuestions();
     const res = await request(app)
       .post("/api/voter/match")
@@ -158,7 +158,7 @@ describe("POST /api/voter/match — algorithm", () => {
         weights: { [VALID_UUID]: 0 },
       });
     expect(res.status).toBe(200);
-    expect(res.body.results[0].match).toBe(33);
+    expect(res.body.results[0].match).toBe(-33);
   });
 
   test("empty candidateIds (no one answered) → same response shape, empty results", async () => {
@@ -194,7 +194,7 @@ describe("POST /api/voter/match — algorithm", () => {
       .send({ answers: { [VALID_UUID]: 2 } });
     expect(res.status).toBe(200);
     expect(res.body.results[0].match).toBeGreaterThanOrEqual(res.body.results[1].match);
-    expect(res.body.results[0].id).toBe(CANDIDATE_ID); // 100% match first
+    expect(res.body.results[0].id).toBe(CANDIDATE_ID); // +100 match first
   });
 
   test("answeredCount reflects only overlapping questions", async () => {
@@ -215,7 +215,8 @@ describe("POST /api/voter/match — algorithm", () => {
     expect(res.body.results[0].answeredCount).toBe(1);
   });
 
-  // Issue #3: the question the candidate skipped must count against the match,
+  // Issue #3: the question the candidate skipped must still dilute the match
+  // (#259: it counts as 0, between agreement and disagreement),
   // and the response must say out of how many questions answeredCount is.
   test("skipped question lowers the match; questionCount is the voter's question total", async () => {
     db.query.mockResolvedValueOnce({ rows: [{ id: VALID_UUID }, { id: VALID_UUID2 }] });
@@ -243,7 +244,7 @@ describe("POST /api/voter/match — algorithm", () => {
       rows: [
         { candidate_id: CANDIDATE_ID, question_id: VALID_UUID, value: 2 }, // agrees, skipped Q2
         { candidate_id: CAND2, question_id: VALID_UUID, value: 2 },
-        { candidate_id: CAND2, question_id: VALID_UUID2, value: 3 }, // diff 1 → 0.75
+        { candidate_id: CAND2, question_id: VALID_UUID2, value: 3 }, // diff 1 → +0.5
       ],
     });
     db.query.mockResolvedValueOnce({
@@ -259,7 +260,7 @@ describe("POST /api/voter/match — algorithm", () => {
       .send({ answers: { [VALID_UUID]: 2, [VALID_UUID2]: 2 } });
     expect(res.status).toBe(200);
     expect(res.body.results.map((r) => [r.id, r.match])).toEqual([
-      [CAND2, 88],
+      [CAND2, 75],
       [CANDIDATE_ID, 50],
     ]);
   });
@@ -645,7 +646,7 @@ describe("POST /api/voter/match — validation", () => {
 
   test("weights: null counts as no weights", async () => {
     // Scores a candidate and stores research rows, so null reaches weightFor too.
-    // Q1: voter=4, cand=2 → similarity 0.5, default weight → 50%
+    // Q1: voter=4, cand=2 → agreement 0, default weight → 0
     db.query.mockResolvedValueOnce({ rows: [{ id: VALID_UUID }] }); // questions that still exist
     db.query.mockResolvedValueOnce({
       rows: [{ candidate_id: CANDIDATE_ID, question_id: VALID_UUID, value: 2 }],
@@ -660,7 +661,7 @@ describe("POST /api/voter/match — validation", () => {
       .send({ answers: { [VALID_UUID]: 4 }, weights: null });
 
     expect(res.status).toBe(200);
-    expect(res.body.results[0].match).toBe(50);
+    expect(res.body.results[0].match).toBe(0);
     const insertCall = db.query.mock.calls[3];
     expect(insertCall[0]).toMatch(/INSERT INTO voter_responses/);
     expect(insertCall[1].slice(1)).toEqual([VALID_UUID, 4, 1]);

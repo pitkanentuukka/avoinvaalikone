@@ -29,7 +29,8 @@ module.exports = defineConfig({
   ],
   webServer: [
     {
-      command: "docker compose up -d",
+      // With Mailpit, which the UI specs read the emails from (as CI runs it).
+      command: "docker compose --profile dev up -d",
       url: "http://localhost:3000/api/health",
       reuseExistingServer: true,
       timeout: 30_000,

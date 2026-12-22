@@ -38,6 +38,15 @@ async function patch(request, path, headers = {}) {
   return { res, body: await res.json() };
 }
 
+/** PATCH JSON and return parsed body. */
+async function patchJson(request, path, body, headers = {}) {
+  const res = await request.patch(`${API}${path}`, {
+    data: body,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
+  return { res, body: await res.json() };
+}
+
 /** DELETE and return parsed body. */
 async function del(request, path, headers = {}) {
   const res = await request.delete(`${API}${path}`, { headers });
@@ -88,6 +97,36 @@ async function approveQuestionSet(request, id) {
     `/admin/question-sets/${id}/approve`,
     adminHeaders()
   );
+  return body;
+}
+
+/**
+ * Review a pending question set via admin API, as the admin panel's
+ * "Päätä arvostelu" does. `reviews` defaults to accepting every question.
+ * A set with questions left ends up approved but hidden ("Odottaa julkaisua").
+ */
+async function reviewQuestionSet(request, qs, reviews) {
+  const { res, body } = await patchJson(
+    request,
+    `/admin/question-sets/${qs.id}/review`,
+    { reviews: reviews || qs.questions.map((q) => ({ questionId: q.id, rejected: false })) },
+    adminHeaders()
+  );
+  if (!res.ok()) throw new Error(`review failed: ${res.status()} ${JSON.stringify(body)}`);
+  return body;
+}
+
+/** Make an approved set visible to voters via admin API ("Julkaise"). */
+async function unhideQuestionSet(request, id) {
+  const { res, body } = await patch(request, `/admin/question-sets/${id}/unhide`, adminHeaders());
+  if (!res.ok()) throw new Error(`unhide failed: ${res.status()} ${JSON.stringify(body)}`);
+  return body;
+}
+
+/** Every question set with its questions, as the admin panel sees them. */
+async function adminQuestionSets(request) {
+  const { res, body } = await get(request, "/admin/question-sets", adminHeaders());
+  if (!res.ok()) throw new Error(`admin set list failed: ${res.status()}`);
   return body;
 }
 
@@ -179,6 +218,125 @@ async function fullSetup(request, opts = {}) {
   return { party, questionSet: qs, candidate, questions };
 }
 
+/**
+ * Change a candidate's email with their own token, as the candidate page does.
+ * The profile update needs every required field, so the rest is re-sent.
+ */
+async function updateCandidateEmail(request, candidate, email) {
+  const { res, body } = await put(request, `/candidates/me/${candidate.token}`, {
+    name: candidate.name,
+    email,
+    constituency: candidate.constituency,
+    photoUrl: candidate.photo_url || null,
+    bio: candidate.bio || null,
+  });
+  if (!res.ok()) throw new Error(`profile update failed: ${res.status()} ${JSON.stringify(body)}`);
+  return body;
+}
+
+/** HTTP status of a candidate's own page: 200 while the token works, 404 after. */
+async function candidateTokenStatus(request, token) {
+  return (await request.get(`${API}/candidates/me/${token}`)).status();
+}
+
+/** HTTP status of a party's portal: 200 while the token works, 404 after. */
+async function partyTokenStatus(request, token) {
+  return (await request.get(`${API}/candidates/party/${token}`)).status();
+}
+
+// ─── Mailpit (dev SMTP capture; the CI job starts it with --profile dev) ───
+
+const MAILPIT = "http://localhost:8025/api/v1";
+
+/** Every email Mailpit holds for `address`, newest first: [{ subject, text }]. */
+async function mailsTo(request, address) {
+  const hint = "is the stack up with `docker compose --profile dev up`?";
+  let res;
+  try {
+    res = await request.get(`${MAILPIT}/search`, { params: { query: `to:"${address}"`, limit: "50" } });
+  } catch (err) {
+    throw new Error(`Mailpit is not reachable at ${MAILPIT} (${hint}): ${err.message}`);
+  }
+  if (!res.ok()) throw new Error(`Mailpit search failed: ${res.status()} (${hint})`);
+  const { messages = [] } = await res.json();
+  return Promise.all(messages.map(async (m) => {
+    const full = await (await request.get(`${MAILPIT}/message/${m.ID}`)).json();
+    return { subject: m.Subject, text: full.Text };
+  }));
+}
+
+// ─── Shared by the UI specs for parties and links ───
+
+const { expect } = require("@playwright/test");
+
+/** What both the admin and the party portal say when a candidate's address changed. */
+const EMAIL_CHANGED_ERROR =
+  "Ehdokkaan sähköpostiosoite on muuttunut. Lataa sivu uudelleen ja tarkista osoite ennen kuin vaihdat linkin.";
+
+let uidCounter = 0;
+/** A short id unique to this run, for names and addresses. */
+function uid() {
+  return `${Date.now().toString(36)}${(++uidCounter).toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+}
+
+/** The party's candidates as the admin API lists them, with tokens and email status. */
+async function adminPartyCandidates(request, party) {
+  const res = await request.get(`${API}/admin/parties/${party.id}/candidates`, { headers: adminHeaders() });
+  return res.json();
+}
+
+/**
+ * A party named `${prefix} Puolue <id>` with a candidate per name, each with
+ * a unique address. Waits until every sign-up email is logged as sent, so
+ * later email counts and statuses start settled.
+ */
+async function partyWithCandidates(request, prefix, names) {
+  const id = uid();
+  const party = await createParty(request, `${prefix} Puolue ${id}`, null);
+  if (!party.id) throw new Error(`party creation failed: ${JSON.stringify(party)}`);
+  const candidates = [];
+  for (const name of names) {
+    const c = await createCandidate(request, party, { name: `${name} ${id}`, email: `${prefix.toLowerCase()}-${uid()}@test.fi` });
+    if (!c.token) throw new Error(`registration failed: ${JSON.stringify(c)}`);
+    candidates.push(c);
+  }
+  for (const c of candidates) {
+    await expect.poll(async () => (await adminPartyCandidates(request, party)).find((x) => x.id === c.id)?.last_email_status, {
+      message: `sign-up email to ${c.email} not sent (is the stack up with \`docker compose --profile dev up\`, with Mailpit?)`,
+      timeout: 15_000,
+    }).toBe("sent");
+  }
+  return { party, candidates };
+}
+
+/**
+ * Click a button that asks for confirmation, answer it, and return the
+ * message. click() doesn't return while the dialog is open, so the handler
+ * must answer it (#261); without a dialog the message stays undefined.
+ */
+async function clickThroughDialog(page, button, accept) {
+  let message;
+  // A cancelled action must send nothing. A regression that shows the dialog
+  // but ignores its answer would still send its request, and the API checks
+  // after a cancel could run before that request lands.
+  const writes = [];
+  const onRequest = (r) => {
+    if (r.url().includes("/api/") && r.method() !== "GET") writes.push(`${r.method()} ${r.url()}`);
+  };
+  if (!accept) page.on("request", onRequest);
+  page.once("dialog", async (d) => {
+    message = d.message();
+    await (accept ? d.accept() : d.dismiss());
+  });
+  await button.click();
+  if (!accept) {
+    await page.waitForTimeout(500);
+    page.off("request", onRequest);
+    expect(writes, "a cancelled action sent a request").toEqual([]);
+  }
+  return message;
+}
+
 module.exports = {
   ADMIN_SECRET,
   API,
@@ -191,9 +349,22 @@ module.exports = {
   createParty,
   submitQuestionSet,
   approveQuestionSet,
+  reviewQuestionSet,
+  unhideQuestionSet,
+  adminQuestionSets,
   createCandidate,
   saveAnswers,
   voterMatch,
   mergeQuestions,
   fullSetup,
+  updateCandidateEmail,
+  candidateTokenStatus,
+  partyTokenStatus,
+  MAILPIT,
+  mailsTo,
+  EMAIL_CHANGED_ERROR,
+  uid,
+  adminPartyCandidates,
+  partyWithCandidates,
+  clickThroughDialog,
 };

@@ -71,11 +71,17 @@ introduces.
 - Tokened/admin routes (`/api/admin/*`, `/api/candidates/party/*`) send
   `no-store` so they can never be edge-cached even if a broad rule matches the
   path.
+- Every error response (status ≥ 400) is `no-store` (`noStoreOnError`,
+  mounted first in `src/index.js`), overriding the public header on a failed
+  public read, so a 404 or 500 is never served to other visitors from the
+  edge.
 - `scripts/verify-edge-cache.sh [host]` checks that the edge rule is actually
   active (two requests each to `/api/question-sets` and `/api/candidates`;
-  the second must be `cf-cache-status: HIT`, and a request with a never-seen
-  query string must find the cached entry, since the edge must ignore the
-  query string: the rule's cache key, or on the Free plan URL Rewrite Rules).
+  the second must be `cf-cache-status: HIT`, or a stale status such as
+  `UPDATING` after a first HIT, if the entry expired between them; and a
+  request with a never-seen query string must find the cached entry, since
+  the edge must ignore the query string: the rule's cache key, or on the Free
+  plan URL Rewrite Rules).
   It runs in CI after deploy as a **warning** (never fails the deploy) and
   belongs in the election-night checklist, because the Cache Rule is manual
   dashboard state that disappears silently if the zone is recreated.
@@ -84,7 +90,8 @@ introduces.
 - `src/middleware/microCache.js` caches successful GET bodies in-process for 60s
   (keyed by route and lowercased UUID param, ignoring the query string; capped
   at 5,000 entries and 32 MiB of bodies, least recently used evicted first;
-  expired entries dropped on lookup and on the next store after they expire).
+  expired entries dropped on lookup and on the next store after they expire;
+  concurrent misses for one key wait for the first one's body, #181).
   It is insurance for edge cache misses/purges and is
   **production-only** — in dev/test a 60s stale window would hide a writer's
   own changes. 60s per replica sits inside the 300s edge TTL, so
@@ -172,7 +179,15 @@ introduces.
   `vaalikone-frontend/src/main.jsx`) — inert unless `SENTRY_DSN` /
   `VITE_SENTRY_DSN` is set. Errors only (`tracesSampleRate: 0`) to stay within
   free-tier quota. The backend registers `Sentry.setupExpressErrorHandler`
-  before the JSON error handler.
+  before the JSON error handler. A Redis or rate-limit store outage never
+  reaches that handler (the limiters fail open), so its outage log
+  (`src/outageLog.js`) sends the line announcing an outage to Sentry as an
+  error (so the default high-priority alert rule notifies), one issue per
+  dependency, at most once per 30 min per dependency and replica; an outage
+  the interval held back is sent with a later line if it outlasts it (#184).
+  Sentry's issue alerts fire for a new or regressed issue, not for more
+  events in an open one, so resolve the issue once the dependency is back
+  (check the project's alert rule notifies on regressions).
 - **Slow-query & pool logging** (`src/db/pool.js`) — logs any query over 500 ms
   and warns every 30s when the pool has waiting requests (the early signal to
   raise `PG_POOL_MAX` or replica count).
@@ -276,7 +291,11 @@ email, so production can't run without a working SMTP provider.
   isn't a number in 1–65535 (`abc`, `58 7`) is ignored with a warning, in any
   environment, and the default is dialled instead: 465 with `SMTP_SECURE=true`,
   otherwise 587. Likewise an `SMTP_MAX_CONNECTIONS` that isn't a positive
-  integer is ignored with a warning and the pool uses 3. In production it also warns, to the log and Sentry, about
+  integer is ignored with a warning and the pool uses 3. The pool is per
+  backend process, so the 3 backend replicas open up to 3 × `SMTP_MAX_CONNECTIONS`
+  connections: size it to the provider's limit divided by 3, rounded down
+  (limit 5 → 1). A limit below 3 can't be met with 3 replicas. The startup
+  check above opens one more short connection per replica, outside the pool. In production it also warns, to the log and Sentry, about
   settings that pass the compose checks but can't work: dev values copied from
   `.env.example` (`SMTP_HOST` `localhost`/`mailpit`, `SMTP_PORT` 1025, also
   written ` 1025` or `01025`, an

@@ -1,10 +1,12 @@
 jest.mock("../../src/db/pool");
 jest.mock("../../src/email");
+jest.mock("../../src/signupEmailQuota");
 
 const request = require("supertest");
 const app = require("../../src/index");
 const db = require("../../src/db/pool");
 const { sendCandidateLinkEmail } = require("../../src/email");
+const { takeSignupEmailQuota } = require("../../src/signupEmailQuota");
 
 const ADMIN_SECRET = "test-admin-secret";
 const VALID_UUID = "550e8400-e29b-41d4-a716-446655440000";
@@ -325,6 +327,8 @@ describe("POST /api/admin/parties/:id/send-candidate-links", () => {
     expect(res.body).toEqual({ queued: 1, withoutEmail: 1 });
     expect(sendCandidateLinkEmail).toHaveBeenCalledTimes(1);
     expect(sendCandidateLinkEmail).toHaveBeenCalledWith(withEmail, "Vihreät", expect.any(String));
+    // Only sign-ups count toward an address's daily limit.
+    expect(takeSignupEmailQuota).not.toHaveBeenCalled();
   });
 
   test("one failed send does not stop the rest", async () => {

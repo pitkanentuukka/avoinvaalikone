@@ -21,6 +21,7 @@ const CANDIDATE_TOKEN = "3f9a1c0e5b7d2a4c6e8f0a1b3c5d7e9f1a2b3c4d5e6f7a8b";
 
 const PARTY_TOKEN = "a".repeat(48);
 const REGISTRATION_TOKEN = "b".repeat(48);
+const ADMIN_SECRET = "sentry-test-admin-secret-0123456789";
 
 let result;
 let childOutput = "";
@@ -29,6 +30,7 @@ beforeAll(async () => {
   const child = fork(CHILD, [JSON.stringify({
     questionId: QUESTION_ID, constituency: CONSTITUENCY, clientIp: CLIENT_IP, error: ERROR,
     candidateToken: CANDIDATE_TOKEN, partyToken: PARTY_TOKEN, registrationToken: REGISTRATION_TOKEN,
+    adminSecret: ADMIN_SECRET,
   })], {
     execArgv: [],
     silent: true,
@@ -40,6 +42,7 @@ beforeAll(async () => {
       // developer's .env and dotenv never overwrites a variable that is set.
       SENTRY_DSN: "http://public@127.0.0.1:1/1",
       DATABASE_URL: "postgres://vaalikone@127.0.0.1:1/vaalikone",
+      ADMIN_SECRET,
       SMTP_HOST: "",
       REDIS_URL: "",
       NODE_ENV: "test",
@@ -119,6 +122,23 @@ test.each(["me", "party", "register"])("a failed %s token route sends no credent
   for (const token of [CANDIDATE_TOKEN, PARTY_TOKEN, REGISTRATION_TOKEN]) {
     expect(JSON.stringify(event)).not.toContain(token);
   }
+});
+
+// The SDK attaches the incoming request's headers to error events, and every
+// admin request carries the admin secret in its Authorization header. The
+// secret gives full admin access and doesn't expire.
+test("a failed admin request doesn't send the admin secret to Sentry", () => {
+  const event = result.adminEvent;
+
+  expect(result.adminStatus).toBe(500);
+  expect(event.exception.values[0].value).toMatch(/ECONNREFUSED/);
+  expect(event.request.url).toContain("/api/admin/parties");
+  expect(JSON.stringify(event)).not.toContain(ADMIN_SECRET);
+  expect(event.request.headers?.authorization).toBeUndefined();
+  expect(event.request.headers?.cookie).toBeUndefined();
+  expect(event.request.cookies).toBeUndefined();
+  // Harmless headers are still there to debug with.
+  expect(event.request.headers?.["user-agent"]).toBe("sentry-privacy-test");
 });
 
 test("the access log lines for failed token requests don't contain credentials", () => {

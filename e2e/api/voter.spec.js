@@ -12,7 +12,7 @@ test.describe("UC-VOTER-1: Voter match", () => {
     });
   });
 
-  test("perfect match returns 100%", async ({ request }) => {
+  test("perfect match returns +100", async ({ request }) => {
     const answers = {};
     setup.questions.forEach((q, i) => {
       answers[q.id] = [4, 2, 0][i];
@@ -27,7 +27,7 @@ test.describe("UC-VOTER-1: Voter match", () => {
     expect(match.match).toBe(100);
   });
 
-  test("maximally different answers return 0%", async ({ request }) => {
+  test("opposite answers on two of three questions return −33", async ({ request }) => {
     const answers = {};
     // Candidate answered [4, 2, 0], voter answers opposite [0, 2, 4]
     setup.questions.forEach((q, i) => {
@@ -38,9 +38,9 @@ test.describe("UC-VOTER-1: Voter match", () => {
     const match = result.results.find((r) => r.id === setup.candidate.id);
     expect(match).toBeDefined();
     // Middle question matches perfectly, others are max diff
-    // q1: |0-4|/4 = 1, sim=0; q2: |2-2|/4 = 0, sim=1; q3: |4-0|/4 = 1, sim=0
-    // Average = (0+1+0)/3 = 33%
-    expect(match.match).toBe(33);
+    // q1: |0-4| = 4, agreement −1; q2: |2-2| = 0, agreement +1; q3: |4-0| = 4, agreement −1
+    // Average = (−1 + 1 − 1)/3 → −33
+    expect(match.match).toBe(-33);
   });
 
   test("weights affect match score", async ({ request }) => {
@@ -56,9 +56,9 @@ test.describe("UC-VOTER-1: Voter match", () => {
     const result = await voterMatch(request, { answers, weights });
     const match = result.results.find((r) => r.id === setup.candidate.id);
     expect(match).toBeDefined();
-    // q1: sim=1, weight=3+1=4; q2: sim=0.5 (|0-2|/4=0.5), default weight=1+1=2; q3: sim=0 (|4-0|/4=1), default weight=1+1=2
-    // weighted = (1*4 + 0.5*2 + 0*2) / (4+2+2) = 5/8 = 62.5% → 63
-    expect(match.match).toBe(63);
+    // q1: agreement +1, weight=3+1=4; q2: agreement 0 (|0-2| = 2), default weight=1+1=2; q3: agreement −1 (|4-0| = 4), default weight=1+1=2
+    // weighted = (1*4 + 0*2 − 1*2) / (4+2+2) = 2/8 → 25
+    expect(match.match).toBe(25);
   });
 
   test("filter by questionSetIds", async ({ request }) => {

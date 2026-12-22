@@ -114,7 +114,7 @@ test.describe("E2E-2: Multiple parties and candidates", () => {
     const matchB = result.results.find((r) => r.id === candB.id);
 
     expect(matchA.match).toBe(100);
-    expect(matchB.match).toBe(0);
+    expect(matchB.match).toBe(-100);
     // A should come before B in results
     const idxA = result.results.findIndex((r) => r.id === candA.id);
     const idxB = result.results.findIndex((r) => r.id === candB.id);
@@ -173,18 +173,18 @@ test.describe("E2E-4: Candidate answer update flow", () => {
     initial[qs.questions[0].id] = { value: 0, explanation: "" };
     await saveAnswers(request, candidate, initial);
 
-    // Voter answers 4 — should get 0% match
+    // Voter answers 4 — opposite answer, so −100
     const voterAnswers = { [qs.questions[0].id]: 4 };
     let result = await voterMatch(request, { answers: voterAnswers });
     let match = result.results.find((r) => r.id === candidate.id);
-    expect(match.match).toBe(0);
+    expect(match.match).toBe(-100);
 
     // Update answer to value 4
     const updated = {};
     updated[qs.questions[0].id] = { value: 4, explanation: "Changed" };
     await saveAnswers(request, candidate, updated);
 
-    // Now should get 100% match
+    // Now the same answer, so +100
     result = await voterMatch(request, { answers: voterAnswers });
     match = result.results.find((r) => r.id === candidate.id);
     expect(match.match).toBe(100);
@@ -253,7 +253,7 @@ test.describe("E2E-6: Weight impact on match results", () => {
     bAnswers[qs.questions[1].id] = { value: 4, explanation: "" };
     await saveAnswers(request, candB, bAnswers);
 
-    // Voter answers [4, 4] with default weights — both should be 50%
+    // Voter answers [4, 4] with default weights — both should be 0
     const voterAnswers = {};
     qs.questions.forEach((q) => {
       voterAnswers[q.id] = 4;
@@ -262,7 +262,7 @@ test.describe("E2E-6: Weight impact on match results", () => {
     let result = await voterMatch(request, { answers: voterAnswers });
     let matchA = result.results.find((r) => r.id === candA.id);
     let matchB = result.results.find((r) => r.id === candB.id);
-    expect(matchA.match).toBe(matchB.match); // Both 50%
+    expect(matchA.match).toBe(matchB.match); // Both 0
 
     // Now give high weight to Q1 — Candidate A (who answered 4 on Q1) should rank higher
     const weights = { [qs.questions[0].id]: 3 };

@@ -284,20 +284,204 @@ test("a hit answers HEAD and conditional GETs like a miss", async () => {
   expect(notModified.headers["x-micro-cache"]).toBe("HIT");
 });
 
-test("concurrent misses for one key are counted once", async () => {
-  const microCache = createMicroCache();
+// Issue #181: concurrent misses for one key each ran the handler (a database
+// read) and serialised the body; after a deploy or a Cloudflare purge at
+// peak, that is one multi-MB read per request on the candidate list. The
+// first miss now runs the handler and the others wait for its body.
+//
+// No timing: the first handler run is held until `arrivals` requests have
+// reached the cache (counted just before it), so the others are certainly
+// waiting on it; later runs answer at once.
+function gatedApp(microCache, handler, { arrivals = 1 } = {}) {
+  const calls = { n: 0 };
+  let arrived = 0;
+  let open;
+  const gate = new Promise((resolve) => (open = resolve));
+  const count = (req, res, next) => {
+    if (++arrived >= arrivals) setImmediate(open);
+    next();
+  };
+  const run = (req, res, next) => {
+    const n = ++calls.n;
+    (n === 1 ? gate : Promise.resolve()).then(() => handler(req, res, next, n));
+  };
   const router = express.Router();
-  const body = { bio: "x".repeat(100) };
-  router.get("/", microCache(), (req, res) => {
-    setTimeout(() => res.json(body), 20);
+  router.get("/", count, microCache(), run);
+  router.get("/:id", count, validateUUIDParam("id"), microCache(), (req, res) => {
+    calls.n++;
+    gate.then(() => res.json({ id: req.params.id }));
   });
   const app = express();
   app.use("/api/candidates", router);
+  // Like src/index.js: the error handler answers with res.json.
+  app.use((err, req, res, next) => res.status(500).json({ error: "Palvelinvirhe" }));
+  return { app, calls };
+}
 
-  // All four miss before the first one stores its body.
-  const responses = await Promise.all(Array.from({ length: 4 }, () => request(app).get("/api/candidates")));
-  for (const res of responses) expect(res.status).toBe(200);
+const concurrently = (n, send) => Promise.all(Array.from({ length: n }, send));
+
+test("concurrent misses for one key run the handler once", async () => {
+  const microCache = createMicroCache();
+  const body = { bio: "x".repeat(100) };
+  const { app, calls } = gatedApp(microCache, (req, res) => res.json(body), { arrivals: 20 });
+
+  const responses = await concurrently(20, () => request(app).get("/api/candidates"));
+  expect(calls.n).toBe(1);
+  for (const res of responses) {
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(body);
+    expect(res.headers["content-type"]).toMatch(/^application\/json/);
+    expect(res.headers.etag).toBe(responses[0].headers.etag);
+  }
   expect(microCache.stats()).toEqual({ entries: 1, bytes: Buffer.byteLength(JSON.stringify(body)) });
+  expect(responses.filter((r) => r.headers["x-micro-cache"] === "COALESCED")).toHaveLength(19);
+  expect(microCache.inFlight()).toBe(0);
+});
+
+test("a waiting HEAD request gets the headers without a body", async () => {
+  const microCache = createMicroCache();
+  const { app, calls } = gatedApp(microCache, (req, res) => res.json({ a: 1 }), { arrivals: 2 });
+
+  const [get, head] = await Promise.all([request(app).get("/api/candidates"), request(app).head("/api/candidates")]);
+  expect(calls.n).toBe(1);
+  expect(head.status).toBe(200);
+  expect(head.headers["content-length"]).toBe(get.headers["content-length"]);
+  expect(head.text ?? "").toBe("");
+});
+
+test("concurrent misses for different keys are not merged", async () => {
+  const microCache = createMicroCache();
+  const { app, calls } = gatedApp(microCache, (req, res) => res.json([]), { arrivals: 2 });
+
+  const [a, b] = await Promise.all([request(app).get(`/api/candidates/${ID}`), request(app).get(`/api/candidates/${OTHER_ID}`)]);
+  expect(calls.n).toBe(2);
+  expect(a.body).toEqual({ id: ID });
+  expect(b.body).toEqual({ id: OTHER_ID });
+});
+
+test("a body too large to keep is still shared with the waiting requests", async () => {
+  const microCache = createMicroCache({ maxBytes: 50 });
+  const body = { bio: "x".repeat(200) };
+  const { app, calls } = gatedApp(microCache, (req, res) => res.json(body), { arrivals: 5 });
+
+  const responses = await concurrently(5, () => request(app).get("/api/candidates"));
+  expect(calls.n).toBe(1);
+  for (const res of responses) expect(res.body).toEqual(body);
+  expect(microCache.stats().entries).toBe(0);
+});
+
+test.each([
+  ["answers with a non-200 status", (req, res, next, n) => (n === 1 ? res.status(404).json({ error: "x" }) : res.json({ ok: n }))],
+  ["fails into the error handler", (req, res, next, n) => (n === 1 ? next(new Error("timeout")) : res.json({ ok: n }))],
+  ["answers without res.json", (req, res, next, n) => (n === 1 ? res.send("plain") : res.json({ ok: n }))],
+])("when the first miss %s, the waiting requests run the handler themselves", async (_name, handler) => {
+  const microCache = createMicroCache();
+  const { app, calls } = gatedApp(microCache, handler, { arrivals: 4 });
+
+  const responses = await concurrently(4, () => request(app).get("/api/candidates"));
+  expect(calls.n).toBeGreaterThan(1);
+  // Only the first request gets the first handler's answer.
+  expect(responses.filter((r) => r.status === 200 && r.body.ok).length).toBe(responses.length - 1);
+  expect(microCache.inFlight()).toBe(0);
+});
+
+test("the waiting requests run the handler side by side, not one after another", async () => {
+  const microCache = createMicroCache();
+  // After the first fails, the five waiting runs each hold until all five
+  // are running at once; one after another, they never would (the fallback
+  // timer then lets the test fail on maxRunning instead of hanging).
+  let release;
+  const allRunning = new Promise((resolve) => (release = resolve));
+  setTimeout(release, 2000).unref();
+  let waiting = 0;
+  let maxWaiting = 0;
+  const { app, calls } = gatedApp(
+    microCache,
+    (req, res, next, n) => {
+      if (n === 1) return next(new Error("timeout"));
+      maxWaiting = Math.max(maxWaiting, ++waiting);
+      if (waiting === 5) release();
+      allRunning.then(() => {
+        waiting--;
+        next(new Error("timeout"));
+      });
+    },
+    { arrivals: 6 }
+  );
+
+  const responses = await concurrently(6, () => request(app).get("/api/candidates"));
+  for (const res of responses) expect(res.status).toBe(500);
+  expect(calls.n).toBe(6);
+  expect(maxWaiting).toBe(5);
+  expect(microCache.inFlight()).toBe(0);
+});
+
+test("a first miss whose client went away still releases the waiting requests", async () => {
+  const microCache = createMicroCache();
+  let release;
+  const answer = new Promise((resolve) => (release = resolve));
+  const { app, calls } = gatedApp(microCache, (req, res) => answer.then(() => res.json({ a: 1 })), { arrivals: 2 });
+
+  const server = app.listen(0);
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/api/candidates`;
+    const aborted = new AbortController();
+    const first = fetch(url, { signal: aborted.signal }).catch(() => null);
+    const waiting = fetch(url, { headers: { Connection: "close" } });
+    // Both have arrived once the first handler run has started.
+    while (calls.n === 0) await new Promise((r) => setTimeout(r, 5));
+    aborted.abort();
+    await first;
+    release();
+    const res = await waiting;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ a: 1 });
+    expect(calls.n).toBe(1);
+    expect(microCache.inFlight()).toBe(0);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("a waiting request gives up on a first miss that never answers", async () => {
+  const microCache = createMicroCache({ maxWaitMs: 50 });
+  const { app, calls } = gatedApp(
+    microCache,
+    (req, res, next, n) => {
+      if (n > 1) res.json({ ok: n }); // the first never answers
+    },
+    { arrivals: 2 }
+  );
+
+  const server = app.listen(0);
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/api/candidates`;
+    const stuck = new AbortController();
+    fetch(url, { signal: stuck.signal }).catch(() => null);
+    const res = await request(server).get("/api/candidates");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: 2 });
+    // The stuck miss no longer holds the key: a later miss leads anew. (Its
+    // own run stored the body, so this one is a plain hit.)
+    expect(microCache.inFlight()).toBe(0);
+    expect((await request(server).get("/api/candidates")).headers["x-micro-cache"]).toBe("HIT");
+    expect(calls.n).toBe(2);
+    stuck.abort();
+  } finally {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("a miss after the first one finished is a plain hit", async () => {
+  const microCache = createMicroCache();
+  const { app, calls } = gatedApp(microCache, (req, res) => res.json({ a: 1 }), { arrivals: 3 });
+
+  await concurrently(3, () => request(app).get("/api/candidates"));
+  const later = await request(app).get("/api/candidates");
+  expect(later.headers["x-micro-cache"]).toBe("HIT");
+  expect(calls.n).toBe(1);
 });
 
 test("RegExp and array routes pass through uncached", async () => {
