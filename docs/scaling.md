@@ -30,7 +30,7 @@ across 3 Node processes.
 
 | File | Change |
 |------|--------|
-| `src/middleware/cacheControl.js` | New — `publicCache(sMaxage)` and `noStore` helpers |
+| `src/middleware/cacheControl.js` | New — `publicCache(sMaxage)` and `noStore` helpers, and `noStoreOnError` (every error response `no-store`, #176) |
 | `src/routes/questionSets.js` | `GET /api/question-sets` → `Cache-Control: public, max-age=60, s-maxage=300, stale-while-revalidate=600` + micro-cache |
 | `src/routes/candidates.js` | `GET /api/candidates` and `GET /api/candidates/:id` → same headers + micro-cache; party-token routes → `no-store` |
 | `src/index.js` | Admin routes → `no-store` |
@@ -38,16 +38,24 @@ across 3 Node processes.
 Express emits weak ETags on `res.json` by default, so browser 304 revalidation
 works automatically.
 
-Staleness window: up to ~5 min (s-maxage) + stale-while-revalidate. Manual
-escape hatch: Cloudflare dashboard → Caching → Purge by URL.
+Staleness window: about 6 min for a fresh fetch under steady traffic (60 s
+micro-cache, then 300 s `s-maxage` at the edge; browsers count Cloudflare's
+`Age`, so their `max-age` doesn't add). With stale-while-revalidate a browser
+can show its old copy once up to about 12 min after the change, and the edge
+up to about 16 min on a quiet path. Manual escape hatch: wait a minute after the change
+(the micro-cache), then Cloudflare dashboard → Caching → Purge by URL; a purge
+within that minute lets the edge re-cache the old copy for another 5 min.
 
 ### In-process micro-cache
 
 `src/middleware/microCache.js` — 60-second per-replica in-memory cache for the
 three public GET endpoints (production-only). Insurance against Cloudflare cache
 misses, purges, or a misconfigured edge rule. Returns `X-Micro-Cache: HIT` on
-hits. No cross-replica invalidation needed; 60 s sits within the accepted edge
-staleness window. Entries are keyed by route and lowercased UUID param, not the
+hits. Concurrent misses for one resource are coalesced (#181): the first runs
+the database read and the others wait for its body (`X-Micro-Cache:
+COALESCED`); if it has none to share (an error or a 404), or hasn't answered
+within 30 s, each runs its own. No cross-replica invalidation needed; 60 s
+sits within the accepted edge staleness window. Entries are keyed by route and lowercased UUID param, not the
 raw URL, so query strings and path spelling variants can't multiply copies;
 retained bodies are capped at 5,000 entries (room for every candidate page)
 and 32 MiB per replica (pages with long answer explanations may not all fit),
@@ -288,9 +296,18 @@ addresses is bounded by neither; for that, rely on Cloudflare's DDoS and bot
 protection. Each candidate-page request that gets past both caches costs the
 database one or two primary-key lookups.
 
-**Safety:** The rule only caches responses where the origin sends
-`Cache-Control: public, s-maxage=...`. Party-token and admin routes send
-`no-store`, and POST requests are never cached by Cloudflare.
+**Safety:** With Edge TTL "respect origin", Cloudflare follows the origin's
+`Cache-Control`, and caches a response that has none at its default TTL for
+that status (a 404 for a few minutes, for example). So the API's responses
+carry one: successful public reads send `public, s-maxage=...`; party-token
+and admin routes send `no-store`; and every error response Express sends
+(status 400 and above, including the terminal 404 and the error handler's
+500) is marked `no-store` when its headers are written (`noStoreOnError` in
+`src/middleware/cacheControl.js`), so a failed read is never served to other
+visitors from the edge. Two responses have none: the HTTP→HTTPS redirect,
+which is harmless to cache, and the 400/431 Node itself writes
+for a malformed or oversized request, statuses Cloudflare doesn't cache by
+default. POST requests are never cached by Cloudflare.
 
 ### 4. Verify edge caching
 
@@ -301,7 +318,12 @@ curl -sI https://avoinvaalikone.fi/api/question-sets | grep cf-cache-status
 
 # Second request — served from edge
 curl -sI https://avoinvaalikone.fi/api/question-sets | grep cf-cache-status
-# cf-cache-status: HIT
+# cf-cache-status: HIT  (UPDATING/EXPIRED/REVALIDATED/STALE are fine too if
+# the first was a HIT: the entry expired in between. STALE otherwise means
+# Cloudflare couldn't reach the origin; UPDATING/EXPIRED/REVALIDATED after a
+# MISS, EXPIRED or REVALIDATED mean the edge TTL is near zero and every
+# request reaches the origin, and after an UPDATING the refresh may just be
+# slow: run it again.)
 
 # A new query string is served from the same edge entry
 curl -sI "https://avoinvaalikone.fi/api/question-sets?x=$(date +%s)$$" | grep cf-cache-status
@@ -312,7 +334,8 @@ curl -sI "https://avoinvaalikone.fi/api/question-sets?x=$(date +%s)$$" | grep cf
 # rule): request it twice, then with a new query string
 curl -sI https://avoinvaalikone.fi/api/candidates | grep cf-cache-status; sleep 2
 curl -sI https://avoinvaalikone.fi/api/candidates | grep cf-cache-status
-# cf-cache-status: HIT  (DYNAMIC: the Cache Rule doesn't cover /api/candidates)
+# cf-cache-status: HIT  (a stale status after a HIT, as above;
+# DYNAMIC: the Cache Rule doesn't cover /api/candidates)
 curl -sI "https://avoinvaalikone.fi/api/candidates?x=$(date +%s)$$" | grep cf-cache-status
 # cf-cache-status: HIT  (MISS: the query string reaches the cache key; on the
 # Free plan, check this path's rewrite rule)
@@ -409,7 +432,7 @@ for the test.
 
 | Situation | Action |
 |-----------|--------|
-| Admin approves/hides a question set and it needs to be visible immediately | Cloudflare dashboard → Caching → Purge by URL → `https://avoinvaalikone.fi/api/question-sets` |
+| Admin approves/hides a question set and it needs to be visible immediately | Wait a minute (the backend's micro-cache), then Cloudflare dashboard → Caching → Purge by URL → `https://avoinvaalikone.fi/api/question-sets` |
 | Voters behind one carrier IP getting 429 | Raise `RATE_LIMIT_MATCH_MAX` in `.env` (and `RATE_LIMIT_CANDIDATE_READ_MAX` with it, about 4×: a 429 on opening a candidate fails silently in the UI), then `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d backend`. Keep both `-f` files (without the prod overlay this recreates a single backend with `TRUST_PROXY_HOPS=1`, which puts every voter in one rate-limit bucket, and publishes port 3000 past Caddy and Cloudflare), and don't use `restart`, which keeps the old environment. All replicas are recreated at once, so expect a few seconds of 502s (the match request retries once) |
 | Many 429s on public reads behind one IP | On candidate pages (`/api/candidates/<id>`): a client walking ids, or a crowd on a cold cache; for a crowd, raise `RATE_LIMIT_CANDIDATE_READ_MAX`. On the lists (`/api/candidates`, `/api/question-sets`), only failed reads count, so it's the database failing reads; check for 500s. Raise either the same way as `RATE_LIMIT_MATCH_MAX` above |
 | DB pool exhaustion (`waiting > 0`) | Raise `PG_POOL_MAX` in `.env` (keep `replicas × PG_POOL_MAX` under 100), then `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d backend` |

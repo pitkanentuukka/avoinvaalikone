@@ -65,14 +65,14 @@ Voters answer questions and get matched with candidates.
 **Main Flow:**
 1. Voter answers questions (values 0-4) and optionally sets weights (0-3)
 2. Optionally filters by specific question set IDs
-3. System computes weighted similarity scores for each candidate
+3. System computes weighted agreement scores (−100…+100) for each candidate
 4. System stores anonymous voter responses (server-generated session UUID)
-5. Returns `sessionId`, `questionCount` (the voter's questions that were scored) and candidates sorted by match percentage descending, then by `answeredCount`, then by name
+5. Returns `sessionId`, `questionCount` (the voter's questions that were scored) and candidates sorted by match score descending, then by `answeredCount`, then by name
 
 **Match Algorithm:**
-- For each of the voter's questions: `similarity = 1 - |voterValue - candidateValue| / 4`, or 0 if the candidate skipped it
+- For each of the voter's questions: `agreement = 1 - |voterValue - candidateValue| / 2` (+1 same answer, 0 two steps apart, −1 opposite ends), or 0 if the candidate skipped it
 - Weight factor: `weight + 1` (weight 0 -> factor 1, weight 3 -> factor 4)
-- Final score: `weightedScore / totalWeight * 100`, rounded; `totalWeight` covers all of the voter's questions
+- Final score: `weightedScore * 100 / totalWeight`, rounded half away from zero, from −100 to +100; `totalWeight` covers all of the voter's questions
 
 **Edge Cases:**
 - Missing or empty `answers` object -> 400
@@ -82,10 +82,11 @@ Voters answer questions and get matched with candidates.
 - Non-UUID question set IDs in `questionSetIds` -> 400
 - Number of answers exceeds total question count in DB -> 400
 - No candidates have answered any of the voter's questions -> returns empty array
-- Candidate has only answered some of the voter's questions -> each skipped question counts as full disagreement; `answeredCount` says how many they answered
+- Candidate has only answered some of the voter's questions -> each skipped question counts as 0 and pulls the score toward 0; `answeredCount` says how many they answered
 - `questionSetIds` given -> answers to questions outside those sets (e.g. kept in localStorage from an earlier selection) are not scored
-- All voter answers match a candidate perfectly -> 100% match
-- All voter answers are maximally different from candidate -> 0% match (value diff = 4)
+- All voter answers match a candidate perfectly -> +100
+- All voter answers are maximally different from candidate -> −100 (value diff = 4)
+- Candidate answered none of the voter's questions -> 0
 - Weights default to 1 (the "somewhat important" option the UI shows as selected) if not provided; an explicit 0 is kept
 - Rate limited: 300 requests per 1 minute by default (`RATE_LIMIT_MATCH_MAX`)
 - Voter responses are stored with a random session UUID (no identity link)
@@ -363,7 +364,7 @@ All limits apply only in production (`NODE_ENV=production`).
 ### CC-4: Error Handling
 
 - Non-existent routes -> 404 with `"Reittiä ei löytynyt"`
-- Unhandled errors -> 500 with `"Palvelinvirhe"` (production) or error message (development)
+- Unhandled errors -> a Finnish `error` by status in every environment: 413 `"Pyyntö on liian suuri"`, other 4xx `"Virheellinen pyyntö"`, otherwise 500 `"Palvelinvirhe"`. Outside production the raw message is also sent as `detail`
 - All error messages are in Finnish
 
 ### CC-5: CORS & Security
@@ -433,4 +434,4 @@ All limits apply only in production (`NODE_ENV=production`).
 
 1. Candidate only answers questions from set A
 2. Voter only answers questions from set B
-3. Voter match returns 0% or candidate is excluded from results
+3. Voter match returns 0 or candidate is excluded from results

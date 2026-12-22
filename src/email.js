@@ -331,6 +331,9 @@ async function sendQuestionSetPublishedNotification(questionSet, questionCount) 
   });
 }
 
+// Emails to candidates don't quote the candidate's name: whoever signs up
+// chooses both the name and the address, so a quoted name would let anyone
+// with a registration link put their own text in our email to any address.
 async function sendApprovedQuestionSetNotificationToCandidate(questionSet, questionCount, candidate, frontendBaseUrl) {
   if (!process.env.SMTP_HOST) return;
 
@@ -340,7 +343,7 @@ async function sendApprovedQuestionSetNotificationToCandidate(questionSet, quest
     to: candidate.email,
     subject: sanitizeHeader(`Uusia kysymyksiä vastaustasi odottamassa: ${questionSet.title}`),
     text: [
-      `Hei ${candidate.name},`,
+      "Hei,",
       "",
       "Vaalikone 2027 -järjestelmään on hyväksytty uusi kysymyssarja, johon sinua pyydetään vastaamaan.",
       "",
@@ -381,7 +384,8 @@ async function sendApprovedQuestionSetNotificationToParty(questionSet, questionC
 /**
  * Send a candidate their personal answering link. Unlike the notifications
  * above, callers await this: when a party secretary asks to (re)send a link,
- * they need to know whether it actually went out.
+ * they need to know whether it actually went out. Doesn't quote the
+ * candidate's name (see sendApprovedQuestionSetNotificationToCandidate).
  */
 async function sendCandidateLinkEmail(candidate, partyName, frontendBaseUrl) {
   if (!process.env.SMTP_HOST) {
@@ -394,7 +398,7 @@ async function sendCandidateLinkEmail(candidate, partyName, frontendBaseUrl) {
     to: candidate.email,
     subject: "Henkilökohtainen vastauslinkkisi Vaalikone 2027 -järjestelmään",
     text: [
-      `Hei ${candidate.name},`,
+      "Hei,",
       "",
       `Olet ehdokkaana listalla: ${partyName}.`,
       "",
@@ -404,6 +408,8 @@ async function sendCandidateLinkEmail(candidate, partyName, frontendBaseUrl) {
       "Säilytä linkki itselläsi äläkä jaa sitä: kuka tahansa linkin haltija voi muuttaa vastauksiasi.",
       "Jos linkki katoaa, puolueesi yhteyshenkilö voi lähettää sen uudelleen.",
       "Jos olet saanut useamman linkin, käytä uusinta: linkki on voitu vaihtaa, jolloin vanhemmat eivät enää toimi.",
+      "",
+      "Jos et ole ilmoittautunut ehdokkaaksi, joku on antanut osoitteesi ilman lupaasi. Voit jättää tämän viestin huomiotta.",
     ].join("\n"),
   }, { candidateId: candidate.id });
 }

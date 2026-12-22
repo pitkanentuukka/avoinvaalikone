@@ -60,7 +60,7 @@ Jokaisen väittämän alla on vapaaehtoinen tekstikenttä perustelulle. Suositte
 
 ### Vastauslaskuri
 
-Sivun yläosassa näet laskurin, esim. **12 / 30 vastattu**. Sinun ei tarvitse vastata kaikkiin kysymyksiin ennen tallentamista, mutta mitä useampaan vastaat, sitä tarkempi vertailu äänestäjille on mahdollinen.
+Sivun yläosassa näet laskurin, esim. **12 / 30 vastattu**. Sinun ei tarvitse vastata kaikkiin kysymyksiin ennen tallentamista, mutta mitä useampaan vastaat, sitä tarkempi vertailu äänestäjille on mahdollinen. Kysymys, johon et ole vastannut, ei kerro äänestäjälle kannastasi mitään, joten se vetää yhteensopivuuttasi hänen kanssaan kohti nollaa.
 
 ---
 

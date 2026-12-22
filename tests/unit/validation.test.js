@@ -146,6 +146,50 @@ describe("isValidEmail", () => {
   test("null returns false", () => {
     expect(isValidEmail(null)).toBe(false);
   });
+
+  test("plus-addressing is a plain address", () => {
+    expect(isValidEmail("eeva+vaalit@example.fi")).toBe(true);
+  });
+
+  test.each([
+    ["an internationalised domain", "matti@äänekoski.fi"],
+    ["its ASCII form", "matti@xn--nekoski-4waa.fi"],
+    ["upper case", "Matti@Example.FI"],
+    ["a hyphenated subdomain", "matti@posti.oma-kunta.fi"],
+    ["a decomposed internationalised domain", "matti@a\u0308a\u0308nekoski.fi"],
+    ["digits in the domain", "matti@123kauppa.fi"],
+  ])("%s is a plain address", (_, value) => {
+    expect(isValidEmail(value)).toBe(true);
+  });
+
+  // Mail libraries read these as a display name, a comment or several
+  // addresses: the text would go into the To: header, and one mailbox could
+  // be written in endless forms.
+  test.each([
+    ["display name", "Tilisi on lukittu<eeva@example.fi>"],
+    ["display name without a space", "Tilisi_on_lukittu<eeva@example.fi>"],
+    ["comment", "eeva@example.fi(Vieraile_huijaus.example)"],
+    ["quoted local part", '"eeva"@example.fi'],
+    ["two addresses", "eeva@example.fi,ville@example.fi"],
+    ["group syntax", "ryhma:eeva@example.fi;"],
+    ["domain literal", "eeva@[127.0.0.1].fi"],
+    ["backslash", "ee\\va@example.fi"],
+    ["control character", "eeva@example.fi\u0007.fi"],
+    // Mail libraries map these to gmail.com (UTS-46), so they'd be one
+    // mailbox written in many forms.
+    ["fullwidth letter in the domain", "eeva@\uff47mail.com"],
+    ["soft hyphen in the domain", "eeva@gm\u00adail.com"],
+    ["zero-width space in the domain", "eeva@gma\u200bil.com"],
+    ["word joiner in the domain", "eeva@gmail.com\u2060"],
+    ["trailing dot", "eeva@example.fi."],
+    ["underscore in the domain", "eeva@ex_ample.fi"],
+    ["bidi override in the local part", "ee\u202eva@example.fi"],
+    ["zero-width space in the local part", "ee\u200bva@example.fi"],
+    ["an IP address as the domain", "eeva@1.2.3.4"],
+    ["an all-digit top-level label", "eeva@example.123"],
+  ])("%s returns false", (_, value) => {
+    expect(isValidEmail(value)).toBe(false);
+  });
 });
 
 // ─── validateUUIDArray ────────────────────────────────────────────────────────

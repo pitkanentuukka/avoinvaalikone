@@ -43,6 +43,15 @@ status_of() {
          }'
 }
 
+# A CF-Cache-Status saying the edge had the entry: fresh (HIT), or stale
+# because it expired a moment ago (UPDATING, EXPIRED, …).
+is_cached() {
+  case "$1" in
+    HIT|UPDATING|STALE|REVALIDATED|EXPIRED) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # The endpoints ignore the query string, so the edge must too: with
 # Cloudflare's default cache key, every new query string is a MISS that goes
 # to the origin (#159). A never-seen query string on $1 must hit the entry a
@@ -52,9 +61,8 @@ probe_query_string() {
   local url=$1 probe
   probe=$(status_of "$url?cache-key-check=$(date +%s)-$$-$RANDOM")
   echo "CF-Cache-Status for $url with a new query string: $probe"
+  is_cached "$probe" && return 0
   case "$probe" in
-    HIT|UPDATING|STALE|REVALIDATED|EXPIRED)
-      return 0 ;;
     MISS)
       echo "FAIL: a new query string on $url missed the edge cache — the query string still reaches the cache key. Set the Cache Rule's Cache key → Query string → Ignore query string, or on the Free plan add the URL Rewrite Rule for this path that drops it (docs/scaling.md, \"3. Create the Cloudflare Cache Rule\")." >&2 ;;
     *)
@@ -65,16 +73,37 @@ probe_query_string() {
 
 # Two requests to $1, 2 s apart: the first may legitimately be MISS/EXPIRED
 # right after a deploy or TTL expiry, the second must be a HIT if the Cache
-# Rule covers $1.
+# Rule covers $1. Or stale, if the first was a HIT: with s-maxage=300 the
+# entry expires between the two about once in 150 checks (#177). A stale
+# second after anything else fails, diagnosed by what the statuses mean:
+# STALE is Cloudflare's "expired, and the origin couldn't be reached";
+# EXPIRED/REVALIDATED/UPDATING right after a request that stored or refreshed
+# the entry (MISS, EXPIRED, REVALIDATED) is a near-zero edge TTL; after an
+# UPDATING the refresh may just be slow; after anything else the first
+# request said nothing about the cache. (Retrying instead would push the
+# slowest run past the time the deploy step leaves it.)
 check_cached() {
   local url=$1 first second
   first=$(status_of "$url")
   sleep 2
   second=$(status_of "$url")
   echo "CF-Cache-Status for $url: first=$first second=$second"
+  [ "$second" = HIT ] && return 0
+  if is_cached "$second"; then
+    [ "$first" = HIT ] && return 0
+    case "$second:$first" in
+      STALE:*)
+        echo "FAIL: the edge served $url STALE: its entry has expired and Cloudflare couldn't reach the origin to refresh it. Check the origin (backend, Caddy, nginx), then run the script again." >&2 ;;
+      *:MISS|*:EXPIRED|*:REVALIDATED)
+        echo "FAIL: the second request to $url found the entry already expired ($second) 2 s after the first ($first) stored or refreshed it: the edge keeps it for almost no time, so every request reaches the origin. Check the Cache Rule's Edge TTL (\"respect origin\") and the origin's Cache-Control s-maxage (docs/scaling.md)." >&2 ;;
+      *:UPDATING)
+        echo "FAIL: $url was still being refreshed 2 s after the first request ($first, then $second): the origin may be slow to answer, or the edge TTL near zero. Run the script again; if it keeps failing, check the origin's response time and the Cache Rule's Edge TTL." >&2 ;;
+      *)
+        echo "FAIL: the first request to $url got $first, so the second ($second) couldn't show whether the edge keeps the entry; run the script again." >&2 ;;
+    esac
+    return 1
+  fi
   case "$second" in
-    HIT)
-      return 0 ;;
     NO_RESPONSE)
       echo "FAIL: the request to $url failed before a CF-Cache-Status header arrived (timed out or unreachable; curl's error is above), so the cache couldn't be checked." >&2 ;;
     MISSING)

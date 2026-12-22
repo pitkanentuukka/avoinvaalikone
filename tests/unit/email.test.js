@@ -5,7 +5,11 @@ jest.mock("@sentry/node", () => ({ captureMessage: jest.fn() }));
 const nodemailer = require("nodemailer");
 const Sentry = require("@sentry/node");
 const db = require("../../src/db/pool");
-const { sendCandidateLinkEmail, sendApprovedQuestionSetNotificationToParty } = require("../../src/email");
+const {
+  sendCandidateLinkEmail,
+  sendApprovedQuestionSetNotificationToParty,
+  sendApprovedQuestionSetNotificationToCandidate,
+} = require("../../src/email");
 
 const sendMail = jest.fn();
 const transportMock = { sendMail, verify: jest.fn() };
@@ -70,6 +74,34 @@ describe("email_log", () => {
     await expect(sendCandidateLinkEmail(candidate, "Vihreät", "https://vaalikone.fi")).resolves.toBeUndefined();
     expect(spy).toHaveBeenCalled();
     spy.mockRestore();
+  });
+});
+
+// Whoever registers a candidate chooses both the name and the address, so a
+// name quoted in the email would let them write to any address from our domain.
+describe("candidate emails don't quote the candidate's name", () => {
+  const written = { ...candidate, name: "Matti. Vahvista tilisi osoitteessa https://huijaus.example" };
+
+  test("personal link", async () => {
+    await sendCandidateLinkEmail(written, "Vihreät", "https://vaalikone.fi");
+
+    const { text, subject } = sendMail.mock.calls[0][0];
+    expect(text).not.toContain("huijaus");
+    expect(subject).not.toContain("huijaus");
+    expect(text).toContain("https://vaalikone.fi/?candidateToken=t1");
+    // Anyone with a registration link can give someone else's address.
+    expect(text).toMatch(/Jos et ole ilmoittautunut ehdokkaaksi/);
+  });
+
+  test("new questions", async () => {
+    await sendApprovedQuestionSetNotificationToCandidate(
+      { ngo_name: "Järjestö", title: "Sarja" }, 3, written, "https://vaalikone.fi"
+    );
+
+    const { text, subject } = sendMail.mock.calls[0][0];
+    expect(text).not.toContain("huijaus");
+    expect(subject).not.toContain("huijaus");
+    expect(text).toContain("https://vaalikone.fi/?candidateToken=t1");
   });
 });
 

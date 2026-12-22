@@ -6,6 +6,7 @@ import { createApi, errorText, isTransientError } from "./api";
 import { cleanToken, readInitialLink, rememberLink, tokenLinkFromParams } from "./tokenLinks";
 import { answeredCount, distinctQuestions } from "./questions";
 import { newMatchSubmission, runMatch } from "./voterMatch";
+import { formatMatch, matchTone, scoreBarSegment } from "./matchScore";
 import { answersFromProfile, reconcileAnswers } from "./candidateAnswers";
 import voterGuideContent from "./guides/voter-guide.md?raw";
 import candidateGuideContent from "./guides/candidate-guide.md?raw";
@@ -110,7 +111,7 @@ function Spinner({ size = 20 }) {
 function LoadingState({ text }) {
   const { t } = useTranslation();
   return (
-    <div style={{ padding: "60px 24px", textAlign: "center" }}>
+    <div role="status" style={{ padding: "60px 24px", textAlign: "center" }}>
       <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
       <Spinner size={28} />
       <div style={{ marginTop: "12px", color: palette.textMuted, fontSize: "14px" }}>{text || t.loading}</div>
@@ -118,13 +119,15 @@ function LoadingState({ text }) {
   );
 }
 
-function ErrorBanner({ message, onRetry, scrollIntoView = false }) {
+// `messages` shows several errors at once, one per line, with one retry button.
+function ErrorBanner({ message, messages = [message], onRetry, scrollIntoView = false }) {
   const { t } = useTranslation();
   const ref = useRef(null);
+  const shown = messages.join("\n");
   // For long forms whose submit button sits at the bottom: bring the error into view.
   useEffect(() => {
     if (scrollIntoView) ref.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-  }, [message, scrollIntoView]);
+  }, [shown, scrollIntoView]);
   return (
     <div ref={ref} style={{
       padding: "14px 20px", borderRadius: "8px", background: palette.dangerLight,
@@ -132,7 +135,11 @@ function ErrorBanner({ message, onRetry, scrollIntoView = false }) {
       display: "flex", justifyContent: "space-between", alignItems: "center",
       marginBottom: "20px",
     }}>
-      <span>{message}</span>
+      {/* The alert is the message alone, so the retry button isn't read
+          out as part of it (#186). */}
+      {messages.length === 1 ? <span role="alert">{messages[0]}</span> : (
+        <div role="alert">{messages.map((m, i) => <div key={i}>{m}</div>)}</div>
+      )}
       {onRetry && (
         <button onClick={onRetry} style={{
           background: "none", border: `1px solid ${palette.danger}`, borderRadius: "4px",
@@ -142,6 +149,21 @@ function ErrorBanner({ message, onRetry, scrollIntoView = false }) {
       )}
     </div>
   );
+}
+
+// The heading of a step that replaces the previous one (#186): it takes focus
+// when it appears, so a screen reader reads the new step instead of staying
+// on a button that has just been removed. tabIndex -1 lets it take focus
+// without adding it to the tab order; a heading isn't a control, so no ring.
+// It focuses only when it mounts, so each step's root needs a key of its own:
+// otherwise React reuses the previous step's heading and nothing moves.
+function StepHeading({ as = "h2", style, children }) {
+  const Tag = as;
+  const ref = useRef(null);
+  useEffect(() => {
+    ref.current?.focus();
+  }, []);
+  return <Tag ref={ref} tabIndex={-1} style={{ outline: "none", ...style }}>{children}</Tag>;
 }
 
 function Badge({ children, color = "default" }) {
@@ -269,6 +291,28 @@ function Field({ label, required, children }) {
     </div>
   );
 }
+
+// A match score from −100 to +100 as a bar that grows from a centre mark: right
+// for agreement, left for disagreement. The score itself is shown as text next
+// to it, so the bar is hidden from screen readers.
+function ScoreBar({ score, color }) {
+  const { left, width } = scoreBarSegment(score);
+  return (
+    <div aria-hidden="true" style={{ position: "relative", width: "100%", height: "10px", background: palette.surfaceAlt, borderRadius: "5px", overflow: "hidden" }}>
+      <div style={{
+        position: "absolute", top: 0, left: `${left}%`, width: `${width}%`, height: "100%", background: color,
+        transition: "left 0.6s cubic-bezier(0.4, 0, 0.2, 1), width 0.6s cubic-bezier(0.4, 0, 0.2, 1)",
+      }} />
+      <div style={{ position: "absolute", top: 0, left: "50%", width: "2px", marginLeft: "-1px", height: "100%", background: palette.textLight }} />
+    </div>
+  );
+}
+
+// Hides text visually but keeps it for screen readers.
+const srOnly = {
+  position: "absolute", width: "1px", height: "1px", padding: 0, margin: "-1px",
+  overflow: "hidden", clip: "rect(0, 0, 0, 0)", whiteSpace: "nowrap", border: 0,
+};
 
 function ProgressBar({ value, max = 100, color = palette.accent }) {
   return (
@@ -530,14 +574,25 @@ function AdminView() {
   const [parties, setParties] = useState([]);
   const [questionSets, setQuestionSets] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  // Every failure's message, oldest first: overlapping actions can fail
+  // together, and a rotation's list refresh can fail after the rotation did,
+  // so a single slot would hide why the first one failed (#226).
+  const [errors, setErrors] = useState([]);
+  const addError = (message) => setErrors((prev) => (prev.includes(message) ? prev : [...prev, message]));
+  const clearErrors = () => setErrors([]);
   const [newPartyName, setNewPartyName] = useState("");
   const [newPartyEmail, setNewPartyEmail] = useState("");
   const [partyCandidates, setPartyCandidates] = useState({}); // { [partyId]: candidates } for expanded parties
   const [linksQueued, setLinksQueued] = useState({});         // { [partyId]: { queued, withoutEmail } }
   const [linkRotated, setLinkRotated] = useState({});         // { [candidateId]: emailed } — this session's rotations
+  const [emailStatusStale, setEmailStatusStale] = useState({}); // { [candidateId]: true } — the list wasn't re-read after a rotation (#227)
   const [allLinksRotated, setAllLinksRotated] = useState({}); // { [partyId]: count }
-  const [actionLoading, setActionLoading] = useState(null);
+  // Keys of the admin actions in flight, so one finishing doesn't clear
+  // another's spinner (#225). The ref is the guard, current even between
+  // renders, so a second click landing before the re-render is refused.
+  const actionBusyRef = useRef(null);
+  actionBusyRef.current ??= new Set();
+  const [actionBusy, setActionBusy] = useState(() => new Set());
   const [reviewState, setReviewState] = useState({}); // { [setId]: { [questionId]: { rejected, reason, duplicateOf } } }
   const [newQuestionText, setNewQuestionText] = useState({}); // { [setId]: string }
   const [mergeSelection, setMergeSelection] = useState([]); // questionIds selected in the merge tool
@@ -613,7 +668,7 @@ function AdminView() {
 
   async function login() {
     setLoading(true);
-    setError(null);
+    clearErrors();
     try {
       const p = await api.getParties(adminSecret);
       setParties(p);
@@ -621,7 +676,7 @@ function AdminView() {
       setQuestionSets(qs);
       setAuthed(true);
     } catch (e) {
-      setError(errorText(e, t));
+      addError(errorText(e, t));
     } finally {
       setLoading(false);
     }
@@ -632,29 +687,32 @@ function AdminView() {
       setParties(await api.getParties(adminSecret));
       setQuestionSets(await api.getAllQuestionSets(adminSecret));
     } catch (e) {
-      setError(errorText(e, t));
+      addError(errorText(e, t));
     }
   }
 
-  // The error banner's retry clears the error it retries. Not in refresh()
+  // The error banner's retry clears the errors it retries. Not in refresh()
   // itself: actions call it on success, and there it would hide an error from
   // another action that failed meanwhile.
   function retryRefresh() {
-    setError(null);
+    clearErrors();
     return refresh();
   }
 
-  // Every action clears the previous one's error when it starts, so an old
-  // error never sits next to a later success (#212).
+  // Every action clears the earlier errors when it starts, so an old error
+  // never sits next to a later success (#212).
   async function adminAction(key, fn) {
-    setActionLoading(key);
-    setError(null);
+    if (actionBusyRef.current.has(key)) return;
+    actionBusyRef.current.add(key);
+    setActionBusy(new Set(actionBusyRef.current));
+    clearErrors();
     try {
       await fn();
     } catch (e) {
-      setError(errorText(e, t));
+      addError(errorText(e, t));
     } finally {
-      setActionLoading(null);
+      actionBusyRef.current.delete(key);
+      setActionBusy(new Set(actionBusyRef.current));
     }
   }
 
@@ -770,7 +828,7 @@ function AdminView() {
   async function linkAction(partyId, key, fn) {
     if (linkBusyRef.current.has(partyId)) return;
     linkBusyRef.current.set(partyId, key);
-    setError(null);
+    clearErrors();
     setLinkBusy(Object.fromEntries(linkBusyRef.current));
     try {
       await fn();
@@ -785,7 +843,17 @@ function AdminView() {
       try {
         const candidates = await api.getPartyCandidatesAdmin(adminSecret, id);
         setPartyCandidates((prev) => ({ ...prev, [id]: candidates }));
-      } catch (e) { setError(errorText(e, t)); }
+        emailStatusRead(candidates);
+      } catch (e) { addError(errorText(e, t)); }
+    });
+  }
+
+  // These candidates' email status was just read, so none of it is stale.
+  function emailStatusRead(candidates) {
+    setEmailStatusStale((prev) => {
+      const next = { ...prev };
+      for (const c of candidates) delete next[c.id];
+      return next;
     });
   }
 
@@ -816,13 +884,17 @@ function AdminView() {
       try {
         const result = await api.sendPartyCandidateLinks(adminSecret, id);
         setLinksQueued((prev) => ({ ...prev, [id]: result }));
-        // A "new link not emailed" note is out of date now that everyone got theirs.
-        setLinkRotated((prev) => {
+        // A "new link not emailed" note is out of date now that everyone got
+        // theirs, and so is a stale-status note: the refresh shown with the
+        // queued count covers everyone.
+        const sentTo = (prev) => {
           const next = { ...prev };
           for (const c of partyCandidates[id] ?? []) delete next[c.id];
           return next;
-        });
-      } catch (e) { setError(errorText(e, t)); }
+        };
+        setLinkRotated(sentTo);
+        setEmailStatusStale(sentTo);
+      } catch (e) { addError(errorText(e, t)); }
     });
   }
 
@@ -837,15 +909,25 @@ function AdminView() {
   // Re-read the party's candidates after a rotation, without taking over the
   // spinner or reopening a list the admin closed meanwhile. If that fails,
   // close the list: the links on screen may have been revoked, and handing
-  // one over would give the candidate a dead link.
+  // one over would give the candidate a dead link. Returns the failure's
+  // message, for the caller to show after its own error (#226).
   async function refreshAfterRotation(partyId) {
     try {
       const candidates = await api.getPartyCandidatesAdmin(adminSecret, partyId);
       setPartyCandidates((prev) => (prev[partyId] ? { ...prev, [partyId]: candidates } : prev));
+      emailStatusRead(candidates);
+      return null;
     } catch {
       closePartyCandidates(partyId);
-      setError(t.adminLinksRotatedRefreshFailed);
+      return t.adminLinksRotatedRefreshFailed;
     }
+  }
+
+  // A rotation's own error is shown at once and again once its refresh is
+  // done: an action started meanwhile clears the errors so far, and would take
+  // the rotation's with it (#226). The dedupe makes the second add a no-op.
+  function addRotationErrors(...messages) {
+    for (const message of messages) if (message) addError(message);
   }
 
   async function rotateCandidateLink(partyId, c) {
@@ -856,9 +938,10 @@ function AdminView() {
       try {
         result = await api.rotateCandidateTokenAdmin(adminSecret, partyId, c.id, c.email);
       } catch (e) {
-        setError(errorText(e, t));
+        const failure = errorText(e, t);
+        addError(failure);
         // The rotation may have taken effect even though its response was lost.
-        await refreshAfterRotation(partyId);
+        addRotationErrors(failure, await refreshAfterRotation(partyId));
         return;
       }
       const { token, emailed } = result;
@@ -867,11 +950,15 @@ function AdminView() {
       const withToken = (list) => list.map((x) => (x.id === c.id ? { ...x, token } : x));
       setPartyCandidates((prev) => (prev[partyId] ? { ...prev, [partyId]: withToken(prev[partyId]) } : prev));
       setLinkRotated((prev) => ({ ...prev, [c.id]: emailed }));
-      // Refresh for the email status; on failure keep the list as updated above.
+      // Refresh for the email status. On failure keep the list as updated
+      // above, but say its email status is the one from before the rotation.
       try {
         const candidates = await api.getPartyCandidatesAdmin(adminSecret, partyId);
         setPartyCandidates((prev) => (prev[partyId] ? { ...prev, [partyId]: candidates } : prev));
-      } catch { /* keep the list as updated above */ }
+        emailStatusRead(candidates);
+      } catch {
+        setEmailStatusStale((prev) => ({ ...prev, [c.id]: true }));
+      }
     });
   }
 
@@ -897,13 +984,15 @@ function AdminView() {
         delete next[id];
         return next;
       });
+      let failure = null;
       try {
         const { rotated } = await api.rotatePartyCandidateTokens(adminSecret, id);
         setAllLinksRotated((prev) => ({ ...prev, [id]: rotated }));
       } catch (e) {
-        setError(errorText(e, t));
+        failure = errorText(e, t);
+        addError(failure);
       }
-      await refreshAfterRotation(id);
+      addRotationErrors(failure, await refreshAfterRotation(id));
     });
   }
 
@@ -921,7 +1010,7 @@ function AdminView() {
       <div style={{ maxWidth: 400, margin: "0 auto", padding: "80px 24px", textAlign: "center" }}>
         <h2 style={{ fontSize: "24px", fontWeight: 800, marginBottom: "8px" }}>{t.adminLoginTitle}</h2>
         <p style={{ color: palette.textMuted, marginBottom: "24px", fontSize: "14px" }}>{t.adminLoginDesc}</p>
-        {error && <ErrorBanner message={error} />}
+        {errors.length > 0 && <ErrorBanner messages={errors} />}
         <Input value={adminSecret} onChange={setAdminSecret} placeholder={t.adminPasswordPlaceholder} ariaLabel={t.adminPasswordPlaceholder} type="password" />
         <div style={{ marginTop: "12px" }}>
           <Button onClick={login} loading={loading} disabled={!adminSecret}>{t.adminLogin}</Button>
@@ -956,7 +1045,7 @@ function AdminView() {
       <h2 style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.adminPanelTitle}</h2>
       <p style={{ color: palette.textMuted, marginBottom: "16px" }}>{t.adminPanelDesc}</p>
       <MarkdownGuide content={adminGuideContent} label="Ohje kysymysten käsittelyyn" />
-      {error && <ErrorBanner message={error} onRetry={retryRefresh} />}
+      {errors.length > 0 && <ErrorBanner messages={errors} onRetry={retryRefresh} />}
 
       <section style={{ marginBottom: "40px" }}>
         <h3 style={{ fontSize: "16px", fontWeight: 700, marginBottom: "16px", display: "flex", alignItems: "center", gap: "10px" }}>
@@ -1080,8 +1169,8 @@ function AdminView() {
                 </div>
               </div>
               <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
-                <Button variant="primary" size="sm" onClick={() => finalizeReview(qs.id, qs.questions || [])} loading={actionLoading === qs.id}>{t.adminFinalizeReview}</Button>
-                <Button variant="danger" size="sm" onClick={() => deleteSet(qs.id)} loading={actionLoading === qs.id}>{t.adminDelete}</Button>
+                <Button variant="primary" size="sm" onClick={() => finalizeReview(qs.id, qs.questions || [])} loading={actionBusy.has(qs.id)}>{t.adminFinalizeReview}</Button>
+                <Button variant="danger" size="sm" onClick={() => deleteSet(qs.id)} loading={actionBusy.has(qs.id)}>{t.adminDelete}</Button>
               </div>
             </div>
           </Card>
@@ -1105,7 +1194,7 @@ function AdminView() {
                       <div key={q.id} style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px", padding: "8px 10px", background: palette.surfaceAlt, borderRadius: "6px" }}>
                         <span style={{ color: palette.textLight, fontSize: "13px", flexShrink: 0 }}>{i + 1}.</span>
                         <span style={{ fontSize: "13px", flex: 1 }}>{q.statement}</span>
-                        <Button variant="danger" size="sm" onClick={() => removeQuestion(qs.id, q.id)} loading={actionLoading === `q-${q.id}`}>{t.adminDeleteQuestion}</Button>
+                        <Button variant="danger" size="sm" onClick={() => removeQuestion(qs.id, q.id)} loading={actionBusy.has(`q-${q.id}`)}>{t.adminDeleteQuestion}</Button>
                       </div>
                     ))}
                   </div>
@@ -1118,12 +1207,12 @@ function AdminView() {
                       rows={2}
                       style={{ flex: 1, fontSize: "13px", padding: "6px 8px", borderRadius: "4px", border: `1px solid ${palette.border}`, resize: "vertical", fontFamily: "inherit" }}
                     />
-                    <Button variant="secondary" size="sm" onClick={() => addQuestion(qs.id)} disabled={!newQuestionText[qs.id]?.trim()} loading={actionLoading === `add-${qs.id}`}>{t.adminAddQuestion}</Button>
+                    <Button variant="secondary" size="sm" onClick={() => addQuestion(qs.id)} disabled={!newQuestionText[qs.id]?.trim()} loading={actionBusy.has(`add-${qs.id}`)}>{t.adminAddQuestion}</Button>
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
-                  <Button variant="primary" size="sm" onClick={() => publishSet(qs.id)} loading={actionLoading === qs.id}>{t.adminPublish}</Button>
-                  <Button variant="danger" size="sm" onClick={() => deleteSet(qs.id)} loading={actionLoading === qs.id}>{t.adminDelete}</Button>
+                  <Button variant="primary" size="sm" onClick={() => publishSet(qs.id)} loading={actionBusy.has(qs.id)}>{t.adminPublish}</Button>
+                  <Button variant="danger" size="sm" onClick={() => deleteSet(qs.id)} loading={actionBusy.has(qs.id)}>{t.adminDelete}</Button>
                 </div>
               </div>
             </Card>
@@ -1143,7 +1232,7 @@ function AdminView() {
               </div>
               <div style={{ display: "flex", gap: "8px", flexShrink: 0, alignItems: "center" }}>
                 <Badge color="green">{t.adminPublished}</Badge>
-                <Button variant="danger" size="sm" onClick={() => deleteSet(qs.id)} loading={actionLoading === qs.id}>{t.adminDelete}</Button>
+                <Button variant="danger" size="sm" onClick={() => deleteSet(qs.id)} loading={actionBusy.has(qs.id)}>{t.adminDelete}</Button>
               </div>
             </div>
           </Card>
@@ -1174,7 +1263,7 @@ function AdminView() {
               );
             })}
             <div style={{ marginTop: "12px", display: "flex", alignItems: "center", gap: "12px" }}>
-              <Button variant="primary" size="sm" onClick={doMerge} disabled={mergeSelection.length < 2 || !mergeKeepId} loading={actionLoading === "merge"}>{t.adminMergeButton}</Button>
+              <Button variant="primary" size="sm" onClick={doMerge} disabled={mergeSelection.length < 2 || !mergeKeepId} loading={actionBusy.has("merge")}>{t.adminMergeButton}</Button>
               {mergeSelection.length < 2 && <span style={{ fontSize: "12px", color: palette.textLight }}>{t.adminMergeHint}</span>}
             </div>
           </Card>
@@ -1191,7 +1280,7 @@ function AdminView() {
                   <span style={{ fontWeight: 600 }}>{qs.title}</span>
                   <span style={{ color: palette.textMuted, fontSize: "13px", marginLeft: "8px" }}>— {qs.ngoName}</span>
                 </div>
-                <Button variant="danger" size="sm" onClick={() => deleteSet(qs.id)} loading={actionLoading === qs.id}>{t.adminDelete}</Button>
+                <Button variant="danger" size="sm" onClick={() => deleteSet(qs.id)} loading={actionBusy.has(qs.id)}>{t.adminDelete}</Button>
               </div>
             </Card>
           ))}
@@ -1209,14 +1298,14 @@ function AdminView() {
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                 <code style={{ background: palette.surfaceAlt, padding: "4px 10px", borderRadius: "4px", fontSize: "13px", fontFamily: "monospace", color: palette.accent, fontWeight: 600, border: `1px solid ${palette.border}` }}>{p.token}</code>
-                <Button variant="danger" size="sm" onClick={() => removeParty(p.id)} loading={actionLoading === p.id}>{t.adminDelete}</Button>
+                <Button variant="danger" size="sm" onClick={() => removeParty(p.id)} loading={actionBusy.has(p.id)}>{t.adminDelete}</Button>
               </div>
             </div>
             <div style={{ display: "flex", gap: "8px", marginTop: "10px", flexWrap: "wrap" }}>
               <Button variant="ghost" size="sm" onClick={() => togglePartyCandidates(p.id)} disabled={!partyCandidates[p.id] && p.id in linkBusy} loading={linkBusy[p.id] === "candidates"}>
                 {partyCandidates[p.id] ? t.adminHideCandidates : t.adminShowCandidates}
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => rotatePartyToken(p.id)} loading={actionLoading === `rotate-${p.id}`}>{t.adminRotatePartyToken}</Button>
+              <Button variant="ghost" size="sm" onClick={() => rotatePartyToken(p.id)} loading={actionBusy.has(`rotate-${p.id}`)}>{t.adminRotatePartyToken}</Button>
             </div>
             {partyCandidates[p.id] && (
               <div style={{ marginTop: "12px", borderTop: `1px solid ${palette.border}`, paddingTop: "12px" }}>
@@ -1232,6 +1321,12 @@ function AdminView() {
                     <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap", marginTop: "6px" }}>
                       <Button variant="ghost" size="sm" onClick={() => rotateCandidateLink(p.id, c)} disabled={p.id in linkBusy} loading={linkBusy[p.id] === `rotate-candidate-${c.id}`}>{t.adminRotateCandidateLink}</Button>
                       {c.id in linkRotated && <span style={{ fontSize: "12px", color: palette.textMuted }}>{t.adminCandidateLinkRotated(linkRotated[c.id])}</span>}
+                      {c.email && emailStatusStale[c.id] && (
+                        <>
+                          <span style={{ fontSize: "12px", color: palette.textMuted }}>{t.adminEmailStatusStale}</span>
+                          <Button variant="ghost" size="sm" onClick={() => loadPartyCandidates(p.id)} disabled={p.id in linkBusy} loading={linkBusy[p.id] === "candidates"}>{t.adminRefreshEmailStatus}</Button>
+                        </>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1263,7 +1358,7 @@ function AdminView() {
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <div style={{ flex: 1, minWidth: "180px" }}><Input value={newPartyName} onChange={setNewPartyName} placeholder={t.adminPartyNamePlaceholder} ariaLabel={t.adminPartyNamePlaceholder} /></div>
             <div style={{ flex: 1, minWidth: "180px" }}><Input value={newPartyEmail} onChange={setNewPartyEmail} placeholder={t.adminPartyEmailPlaceholder} ariaLabel={t.adminPartyEmailPlaceholder} type="email" /></div>
-            <Button onClick={addParty} disabled={!newPartyName.trim()} loading={actionLoading === "new-party"}>{t.adminAdd}</Button>
+            <Button onClick={addParty} disabled={!newPartyName.trim()} loading={actionBusy.has("new-party")}>{t.adminAdd}</Button>
           </div>
         </Card>
       </section>
@@ -1286,19 +1381,27 @@ function NgoView() {
   const [showApproved, setShowApproved] = useState(false);
   const [approvedSets, setApprovedSets] = useState(null);
   const [approvedLoading, setApprovedLoading] = useState(false);
+  const [approvedError, setApprovedError] = useState(null);
 
-  async function openApproved() {
-    setShowApproved(true);
-    if (approvedSets !== null) return;
+  // A failure stores no list (it would read as "no approved sets" until a
+  // reload, #185): the panel shows the error with a retry, and reopening it
+  // loads again.
+  async function loadApproved() {
     setApprovedLoading(true);
+    setApprovedError(null);
     try {
       const sets = await api.getQuestionSets();
       setApprovedSets(sets);
-    } catch {
-      setApprovedSets([]);
+    } catch (e) {
+      setApprovedError(e);
     } finally {
       setApprovedLoading(false);
     }
+  }
+
+  function openApproved() {
+    setShowApproved(true);
+    if (approvedSets === null && !approvedLoading) loadApproved();
   }
 
   function addQuestion() { setQuestions((q) => [...q, ""]); }
@@ -1359,6 +1462,7 @@ function NgoView() {
             </div>
             <div style={{ padding: "20px 28px" }}>
               {approvedLoading && <div style={{ color: palette.textMuted, textAlign: "center", padding: "32px 0" }}>{t.ngoApprovedLoading}</div>}
+              {!approvedLoading && approvedError && <ErrorBanner message={errorText(approvedError, t)} onRetry={loadApproved} />}
               {!approvedLoading && approvedSets && approvedSets.length === 0 && (
                 <div style={{ color: palette.textMuted, textAlign: "center", padding: "32px 0" }}>{t.ngoNoApproved}</div>
               )}
@@ -2029,6 +2133,11 @@ function VoterView() {
   const [error, setError] = useState(null);
   const [consentGiven, setConsentGiven] = useState(() => loadConsent());
   const [includeInResearch, setIncludeInResearch] = useState(true);
+  // Bumped by the retry on a failed load, which reruns the load effect.
+  const [attempt, setAttempt] = useState(0);
+  // The failed load's error itself, so its text follows a language switch:
+  // on the load-failed step it is the whole page.
+  const [loadError, setLoadError] = useState(null);
 
   useEffect(() => {
     async function load() {
@@ -2052,16 +2161,22 @@ function VoterView() {
           setStep("consent");
         }
       } catch (e) {
-        setError(errorText(e, t));
-        setStep("consent");
+        // Without the sets there is no quiz to show: a step of its own with
+        // a retry (#185), not the error over an empty quiz.
+        setLoadError(e);
+        setStep("load-failed");
       }
     }
     load();
-    // Runs once: with `t` as a dependency, a language switch would reload the
-    // sets and reset the voter's step. The error text is chosen when the load
-    // fails, as in every other view.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    // Runs once per attempt. The error is kept as it is and turned into text
+    // when shown, so a language switch needn't reload the sets.
+  }, [attempt]);
+
+  function retryLoad() {
+    setLoadError(null);
+    setStep("loading");
+    setAttempt((n) => n + 1);
+  }
 
   const approvedSets = questionSets;
   // A single question can belong to several selected sets (NGOs that posed the
@@ -2147,14 +2262,61 @@ function VoterView() {
     setStep("weight");
   }
 
+  // From the weight step, keeping every answer and weight (#187): the header
+  // navigation would unmount the view and lose them all for a voter who
+  // declined browser storage.
+  // The weight step is long and its links sit at the bottom: start the next
+  // step from the top, where its controls (the constituency) are.
+  function backToQuestions() {
+    setCurrentQ(Math.max(0, activeQuestions.length - 1));
+    setStep("answer");
+    window.scrollTo(0, 0);
+  }
+
+  function backToSets() {
+    setStep("select");
+    window.scrollTo(0, 0);
+  }
+
+  // Every choice back to its default (#188), not only the answers: on a
+  // shared computer the next voter must not start from the previous one's
+  // research opt-out or set selection.
+  function startOver() {
+    clearSavedAnswers();
+    setVoterAnswers({});
+    setWeights({});
+    setConstituency("");
+    setIncludeInResearch(true);
+    setSelectedSetIds(new Set(approvedSets.map((s) => s.id)));
+    setCurrentQ(0);
+    setError(null);
+    setExpandedCandidate(null);
+    setProfileCandidate(null);
+    setResults([]);
+    setCandidateDetails({});
+    setStep("select");
+  }
+
   if (step === "loading" || step === "loading-results") return <LoadingState text={step === "loading-results" ? t.voterCalculating : t.loading} />;
+
+  // The question sets couldn't be loaded, even after the API client's own
+  // retry (or a 429): nothing to answer yet.
+  if (step === "load-failed") {
+    return (
+      <div key="load-failed" style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
+        <StepHeading style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterLoadFailedTitle}</StepHeading>
+        <p style={{ color: palette.textMuted, lineHeight: 1.7, marginBottom: "20px" }}>{t.voterLoadFailedDesc}</p>
+        {loadError && <ErrorBanner message={errorText(loadError, t)} onRetry={retryLoad} />}
+      </div>
+    );
+  }
 
   // The match failed even after the API client's own retry. Answers, weights,
   // sets, constituency and research choice are all still in state.
   if (step === "match-failed") {
     return (
-      <div style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
-        <h2 style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterMatchFailedTitle}</h2>
+      <div key="match-failed" style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
+        <StepHeading style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterMatchFailedTitle}</StepHeading>
         <p style={{ color: palette.textMuted, lineHeight: 1.7, marginBottom: "20px" }}>{t.voterMatchFailedDesc}</p>
         {error && <ErrorBanner message={error} />}
         <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
@@ -2168,8 +2330,8 @@ function VoterView() {
   // GDPR consent
   if (step === "consent") {
     return (
-      <div style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
-        <h2 style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterConsentTitle}</h2>
+      <div key="consent" style={{ maxWidth: 560, margin: "0 auto", padding: "40px 24px" }}>
+        <StepHeading style={{ fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "12px" }}>{t.voterConsentTitle}</StepHeading>
         <p style={{ color: palette.textMuted, lineHeight: 1.7, marginBottom: "16px" }}>
           {t.voterConsentDesc}
         </p>
@@ -2213,8 +2375,8 @@ function VoterView() {
     const hasSaved = consentGiven && Object.keys(voterAnswers).length > 0;
     const allAnswered = activeQuestions.length > 0 && activeQuestions.every((q) => voterAnswers[q.id] !== undefined);
     return (
-      <div style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
-        <h2 style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterSelectTitle}</h2>
+      <div key="select" style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
+        <StepHeading style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterSelectTitle}</StepHeading>
         <p style={{ color: palette.textMuted, marginBottom: "16px" }}>{t.voterSelectDesc}</p>
         <MarkdownGuide content={voterGuideContent} label="Ohje vaalikoneen käyttöön" />
         {hasSaved && (
@@ -2259,7 +2421,7 @@ function VoterView() {
           </Card>
         ))}
         <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "10px" }}>
-          {hasSaved && allAnswered ? (
+          {allAnswered ? (
             <>
               <Button size="lg" onClick={() => setStep("weight")} disabled={selectedSetIds.size === 0}>
                 {t.voterContinueToResults}
@@ -2284,7 +2446,7 @@ function VoterView() {
     const askedBy = ngosByQuestion[q.id] || [];
     const progress = (currentQ / activeQuestions.length) * 100;
     return (
-      <div style={{ maxWidth: 600, margin: "0 auto", padding: "40px 24px" }}>
+      <div key="answer" style={{ maxWidth: 600, margin: "0 auto", padding: "40px 24px" }}>
         <div style={{ marginBottom: "24px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", color: palette.textMuted, marginBottom: "8px" }}>
             <span>{askedBy.join(" · ")}</span><span>{currentQ + 1} / {activeQuestions.length}</span>
@@ -2292,7 +2454,7 @@ function VoterView() {
           <ProgressBar value={progress} />
         </div>
         <Card style={{ textAlign: "center", padding: "40px 32px" }}>
-          <div style={{ fontSize: "19px", fontWeight: 700, lineHeight: 1.5, marginBottom: "32px", maxWidth: 480, margin: "0 auto 32px" }}>"{q.statement}"</div>
+          <StepHeading as="p" key={q.id} style={{ fontSize: "19px", fontWeight: 700, lineHeight: 1.5, marginBottom: "32px", maxWidth: 480, margin: "0 auto 32px" }}>"{q.statement}"</StepHeading>
           <div style={{ display: "flex", flexDirection: "column", gap: "8px", maxWidth: 320, margin: "0 auto" }}>
             {labels.map((label, i) => (
               <button key={i} aria-pressed={voterAnswers[q.id] === i} onClick={() => answerQuestion(i)} style={{
@@ -2330,8 +2492,8 @@ function VoterView() {
   // Weighting
   if (step === "weight") {
     return (
-      <div style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
-        <h2 style={{ fontSize: "24px", fontWeight: 800, marginBottom: "8px" }}>{t.voterWeightTitle}</h2>
+      <div key="weight" style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
+        <StepHeading style={{ fontSize: "24px", fontWeight: 800, marginBottom: "8px" }}>{t.voterWeightTitle}</StepHeading>
         <p style={{ color: palette.textMuted, marginBottom: "28px", fontSize: "14px" }}>{t.voterWeightDesc}</p>
         {activeQuestions.map((q, i) => (
           <Card key={q.id} style={{ marginBottom: "10px", padding: "16px 20px" }}>
@@ -2363,19 +2525,23 @@ function VoterView() {
           <Button size="lg" onClick={finishWeighting}>{t.voterShowResults}</Button>
           <Button variant="ghost" size="lg" onClick={finishWeighting}>{t.voterSkipWeighting}</Button>
         </div>
+        <div style={{ marginTop: "16px", display: "flex", gap: "20px", flexWrap: "wrap" }}>
+          <button onClick={backToQuestions} style={{ background: "none", border: "none", padding: 0, color: palette.textMuted, cursor: "pointer", fontSize: "13px", fontFamily: "'Source Serif 4', Georgia, serif", textDecoration: "underline" }}>{t.voterBackToQuestions}</button>
+          <button onClick={backToSets} style={{ background: "none", border: "none", padding: 0, color: palette.textMuted, cursor: "pointer", fontSize: "13px", fontFamily: "'Source Serif 4', Georgia, serif", textDecoration: "underline" }}>{t.voterBackToSets}</button>
+        </div>
       </div>
     );
   }
 
   // Results
   return (
-    <div style={{ maxWidth: 740, margin: "0 auto", padding: "40px 24px" }}>
-      <h2 style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterResultsTitle}</h2>
+    <div key="results" style={{ maxWidth: 740, margin: "0 auto", padding: "40px 24px" }}>
+      <StepHeading style={{ fontSize: "28px", fontWeight: 800, letterSpacing: "-0.02em", marginBottom: "8px" }}>{t.voterResultsTitle}</StepHeading>
       <p style={{ color: palette.textMuted, marginBottom: "28px" }}>{t.voterResultsDesc}</p>
       {results.length === 0 && <p style={{ color: palette.textLight }}>{t.voterNoCandidates}</p>}
       {results.map((c) => {
         const isExpanded = expandedCandidate === c.id;
-        const matchColor = c.match >= 75 ? palette.accent : c.match >= 50 ? palette.warn : palette.danger;
+        const matchColor = { good: palette.accent, mixed: palette.warn, poor: palette.danger }[matchTone(c.match)];
         return (
           <Card key={c.id} style={{ marginBottom: "12px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "16px", cursor: "pointer" }} onClick={() => {
@@ -2388,7 +2554,7 @@ function VoterView() {
             }}>
               <div style={{ position: "relative", flexShrink: 0 }}>
                 <Avatar src={c.photoUrl} name={c.name} size={52} />
-                <div style={{ position: "absolute", bottom: -4, right: -4, background: matchColor, color: "#fff", fontWeight: 800, fontSize: "11px", borderRadius: "10px", padding: "2px 6px", border: `2px solid ${palette.surface}` }}>{c.match}%</div>
+                <div style={{ position: "absolute", bottom: -4, right: -4, background: matchColor, color: "#fff", fontWeight: 800, fontSize: "11px", borderRadius: "10px", padding: "2px 6px", border: `2px solid ${palette.surface}` }}><span style={srOnly}>{t.voterMatchScore} </span><span>{formatMatch(c.match)}</span></div>
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px", flexWrap: "wrap" }}>
@@ -2406,7 +2572,7 @@ function VoterView() {
                     }}>{t.profileButton}</button>
                   )}
                 </div>
-                <ProgressBar value={c.match} color={matchColor} />
+                <ScoreBar score={c.match} color={matchColor} />
               </div>
               <span style={{ color: palette.textLight, fontSize: "20px", flexShrink: 0 }}>{isExpanded ? "−" : "+"}</span>
             </div>
@@ -2418,8 +2584,9 @@ function VoterView() {
                 {activeQuestions.map((q) => {
                   const ca = c.answers?.[q.id];
                   const va = voterAnswers[q.id];
-                  // A question the candidate skipped counts as full disagreement in
-                  // the match, so show it rather than leaving the score unexplained.
+                  // A question the candidate skipped pulls the match toward 0, so
+                  // show it (in grey: it is no information, not disagreement)
+                  // rather than leaving the score unexplained.
                   if (!ca && va === undefined) return null;
                   const agree = ca && ca.value === va;
                   const close = ca && Math.abs(ca.value - va) <= 1;
@@ -2429,7 +2596,7 @@ function VoterView() {
                       <div style={{ fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>{q.statement}</div>
                       <div style={{ display: "flex", gap: "16px", fontSize: "13px", flexWrap: "wrap" }}>
                         <span style={{ color: palette.textMuted }}>{t.voterYou}: <strong style={{ color: palette.text }}>{labels[va]}</strong></span>
-                        <span style={{ color: agree ? palette.accent : close ? palette.warn : palette.danger }}>
+                        <span style={{ color: !ca ? palette.textLight : agree ? palette.accent : close ? palette.warn : palette.danger }}>
                           {t.voterCandidate}: <strong>{ca ? labels[ca.value] : t.voterCandidateNoAnswer}</strong>{agree && " ✓"}
                         </span>
                       </div>
@@ -2445,7 +2612,7 @@ function VoterView() {
         );
       })}
       <div style={{ marginTop: "24px" }}>
-        <Button variant="ghost" onClick={() => { clearSavedAnswers(); setStep("select"); setVoterAnswers({}); setWeights({}); setConstituency(""); setExpandedCandidate(null); setResults([]); setCandidateDetails({}); }}>{t.voterStartOver}</Button>
+        <Button variant="ghost" onClick={startOver}>{t.voterStartOver}</Button>
       </div>
       {profileCandidate && (
         <CandidateProfile candidate={profileCandidate} onClose={() => setProfileCandidate(null)} activeQuestions={activeQuestions} voterAnswers={voterAnswers} />
@@ -2564,4 +2731,4 @@ export default function App() {
 }
 
 // Rendered on their own by the unit tests (tests/unit/formLabels.test.js).
-export { Header, HomeView, AdminView, NgoView, ProfileFields, CopyField, AnswerCard, ConstituencyFilter };
+export { Header, HomeView, AdminView, NgoView, ProfileFields, CopyField, AnswerCard, ConstituencyFilter, ErrorBanner, LoadingState, StepHeading };

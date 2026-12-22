@@ -8,8 +8,13 @@
 // curl is a stub that plays Cloudflare's edge cache: a request is a HIT when
 // its cache key was seen before, else a MISS that stores the key. STUB_CF_KEY
 // picks the cache key: "url" (Cloudflare's default, query string included) or
-// "path" (query string ignored). STUB_PROBE makes the query-string probe
-// answer a fixed CF-Cache-Status, or one of the shapes below. STUB_STYLE=http1
+// "path" (query string ignored). STUB_SEQ, e.g. "HIT EXPIRED", overrides
+// that for requests without a query string: the n-th request to a path
+// answers the n-th status (an entry that expires between the two requests,
+// or a zero edge TTL; HTTP_<code> answers that status, NO_RESPONSE fails).
+// Those requests don't store their key, so a test using it sets STUB_PROBE
+// too. STUB_PROBE makes the query-string probe answer a fixed
+// CF-Cache-Status, or one of the shapes below. STUB_STYLE=http1
 // answers like an HTTP/1.1 server: capitalised header name, lowercase value.
 // STUB_HANG=all plays a connection that never answers (a stuck TLS handshake,
 // a black-holed route): a curl given --max-time/-m "waits" that long and
@@ -83,6 +88,17 @@ ${Object.entries(PROBE_SHAPES).map(([k, v]) => `    ${k}) printf '${v}'; exit 0 
     *) reply "$STUB_PROBE" ;;
   esac
 esac
+if [ -n "\${STUB_SEQ:-}" ]; then
+  case "$url" in *\\?*) ;; *)
+    n=$(grep -cxF "$url" "$STUB_DIR/requests")
+    status=$(echo $STUB_SEQ | cut -d' ' -f"$n")
+    case "$status" in
+      HTTP_*) printf 'HTTP/2 %s\\r\\ncf-cache-status: MISS\\r\\n\\r\\n' "\${status#HTTP_}"; exit 0 ;;
+      NO_RESPONSE) echo "curl: (6) Could not resolve host" >&2; exit 6 ;;
+    esac
+    reply "$status" ;;
+  esac
+fi
 mode=$STUB_CF_KEY
 case "$url" in */api/candidates*) mode=\${STUB_CF_KEY_CANDIDATES:-$mode} ;; esac
 case "$mode" in
@@ -201,6 +217,60 @@ test.each(["UPDATING", "EXPIRED", "REVALIDATED", "STALE"])(
     expect(res.status).toBe(0);
   }
 );
+
+// Issue #177: the entry can also expire between the first request (a HIT)
+// and the second (about 2 s in every 300); a stale entry there still proves
+// the Cache Rule covers the path.
+test.each(["UPDATING", "EXPIRED", "REVALIDATED", "STALE"])(
+  "a second request that finds the entry %s after a HIT also passes",
+  (status) => {
+    const res = run("path", "HIT", "", "", { STUB_SEQ: `HIT ${status}` });
+    expect(res.stderr).toBe("");
+    expect(res.stdout).toContain(`CF-Cache-Status for ${URL}: first=HIT second=${status}\n`);
+    expect(res.status).toBe(0);
+  }
+);
+
+// Review round 1 (#177): a stale second request right after one that stored
+// or refreshed the entry is what a zero edge TTL looks like (every request
+// goes to the origin), so it still fails, saying so.
+test.each([
+  ["MISS", "EXPIRED"],
+  ["EXPIRED", "EXPIRED"],
+  ["REVALIDATED", "REVALIDATED"],
+  ["MISS", "UPDATING"],
+])("first=%s second=%s fails as a zero edge TTL", (first, second) => {
+  const res = run("path", "HIT", "", "", { STUB_SEQ: `${first} ${second}` });
+  expect(res.status).toBe(1);
+  expect(res.stderr).toMatch(new RegExp(`second request to .*/api/question-sets found the entry already expired \\(${second}\\)`));
+  expect(res.stderr).toMatch(/Edge TTL/);
+});
+
+// Review round 2 (#177): other stale seconds fail too, but aren't blamed on
+// the TTL: STALE means the origin couldn't be reached, UPDATING after
+// UPDATING may be a slow refresh, and a first request that got no cache
+// status shows nothing about the TTL.
+test.each([
+  ["STALE", "STALE", /served .*\/api\/question-sets STALE: .*couldn't reach the origin/],
+  ["MISS", "STALE", /served .*\/api\/question-sets STALE: .*couldn't reach the origin/],
+  ["UPDATING", "UPDATING", /still being refreshed .*origin may be slow/],
+  ["UPDATING", "EXPIRED", /still being refreshed .*origin may be slow/],
+  ["UPDATING", "REVALIDATED", /still being refreshed .*origin may be slow/],
+  ["HTTP_502", "EXPIRED", /first request to .*\/api\/question-sets got HTTP_502, so the second \(EXPIRED\) couldn't show/],
+  ["NO_RESPONSE", "REVALIDATED", /first request to .*got NO_RESPONSE, so the second \(REVALIDATED\) couldn't show/],
+  ["STALE", "EXPIRED", /first request to .*got STALE, so the second \(EXPIRED\) couldn't show/],
+])("first=%s second=%s fails with its own diagnosis", (first, second, message) => {
+  const res = run("path", "HIT", "", "", { STUB_SEQ: `${first} ${second}` });
+  expect(res.status).toBe(1);
+  expect(res.stderr).toMatch(message);
+  expect(res.stderr).not.toMatch(/already expired/);
+});
+
+test.each(["MISS", "BYPASS"])("a second request answering %s after a HIT still fails", (status) => {
+  const res = run("path", "", "", "", { STUB_SEQ: `HIT ${status}` });
+  expect(res.status).toBe(1);
+  expect(res.stderr).toMatch(new RegExp(`expected HIT on the second request to .*, got ${status}`));
+});
 
 test("passes with HTTP/1.1-style headers", () => {
   const res = run("path", "", "http1");
