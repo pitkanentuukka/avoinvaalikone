@@ -15,7 +15,7 @@ beforeAll(async () => {
     name: "export-error-banner",
     setup(build) {
       build.onLoad({ filter: /\/App\.jsx$/ }, async ({ path }) => ({
-        contents: `${await fs.promises.readFile(path, "utf8")}\nexport { ErrorBanner, LanguageContext };`,
+        contents: `${await fs.promises.readFile(path, "utf8")}\nexport { LanguageContext };`,
         loader: "jsx",
       }));
     },
@@ -36,6 +36,8 @@ describe("ErrorBanner", () => {
     expect(html.match(/Vaihto epäonnistui/g)).toHaveLength(1);
     expect(html.indexOf("Poisto")).toBeLessThan(html.indexOf("Vaihto"));
     expect(html.match(new RegExp(ui.translations.fi.retry, "g"))).toHaveLength(1);
+    expect(html).toMatch(/<div role="alert"><div>Poisto epäonnistui<\/div><div>Vaihto epäonnistui<\/div><\/div><button/);
+    expect(html.match(/role="alert"/g)).toHaveLength(1);
   });
 
   test("a single message still works", () => {

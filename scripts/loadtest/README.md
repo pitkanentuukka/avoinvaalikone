@@ -102,10 +102,26 @@ one Cache Rule for the zone:
 Cloudflare Cache Rule", is the full setup;
 `scripts/verify-edge-cache.sh` checks it.
 
-The backend sends `Cache-Control: public, s-maxage=300` on the public GET
-endpoints and `Cache-Control: no-store` on party-token and admin routes, so
-only the intended responses are cached. POST requests are never cached by
-Cloudflare.
+The backend sends
+`Cache-Control: public, max-age=60, s-maxage=300, stale-while-revalidate=600`
+on the public GET endpoints and `Cache-Control: no-store` on party-token and
+admin routes, so only the intended responses are cached. POST requests are
+never cached by Cloudflare.
 
-Staleness window is ≤5 minutes. If an admin change must be visible immediately,
-purge manually: Cloudflare dashboard → Caching → Purge by URL.
+Under steady traffic a fresh fetch shows a change within about 6 minutes: up
+to 60 s in each backend replica's micro-cache, then up to 300 s at the edge
+(`s-maxage`). Browsers count Cloudflare's `Age` header, so their `max-age`
+doesn't add to that. Both the edge and browsers may also serve a copy past
+its lifetime while they refresh it (`stale-while-revalidate`): a browser
+that already loaded the page can show its old copy once more until the copy
+is about 11 minutes old (so up to about 12 minutes after the change, however
+busy the site), and on a quiet path Cloudflare can answer `UPDATING` with the
+old copy, up to about 16 minutes after the change.
+
+If an admin change must be visible sooner, wait a minute after making it, so
+the micro-cache copies have expired (purging earlier lets the edge store the
+old copy again for another 5 minutes), then purge the URL: Cloudflare
+dashboard → Caching → Purge by URL. Each candidate page
+(`/api/candidates/<id>`) is a URL of its own. A purge doesn't reach
+browsers: one that already holds a copy keeps it, and may show it once more,
+until it is about 11 minutes old.

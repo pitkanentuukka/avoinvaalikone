@@ -16,7 +16,9 @@ const redisStore = require("./rateLimitStore");
 //   (status >= 400) count. Each is one resource, so the micro-cache bounds
 //   its successful reads to one per replica per minute, and a CGNAT crowd on
 //   a cold edge must never be throttled out of the quiz. (Successes count
-//   while in flight; concurrent misses aren't coalesced yet, #181.)
+//   while in flight; concurrent misses for one key are coalesced in the
+//   micro-cache, so only the first of them reaches the limiter when it
+//   succeeds; when it fails, each waiting request goes through it, #181.)
 //
 // Neither sends rate-limit headers: publicCache() has already marked these
 // responses public, so Cloudflare would replay one client's counter to every
@@ -32,7 +34,9 @@ const common = {
   message: { error: "Liian monta pyyntöä. Yritä myöhemmin uudelleen." },
   // no-store: publicCache() has already marked the response cacheable
   // (s-maxage=300), and Cloudflare could keep one client's 429 and serve it
-  // to every visitor of that URL. Retry-After by hand, as the library only
+  // to every visitor of that URL. noStoreOnError (src/index.js) does this for
+  // every error too; set here as well so the limiter is safe wherever it is
+  // mounted. Retry-After by hand, as the library only
   // sets it along with the rate-limit headers.
   handler: (req, res, next, options) => {
     const resetTime = req.rateLimit?.resetTime;

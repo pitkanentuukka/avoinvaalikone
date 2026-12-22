@@ -8,16 +8,20 @@ function weightFor(weights, qId) {
 }
 
 /**
- * Scores one candidate against the voter. A question the voter answered but the
- * candidate skipped counts as maximally distant (similarity 0) with the voter's
- * weight, so a candidate can't reach a high match by answering only the few
- * questions they agree with the voter on.
+ * Scores one candidate against the voter on a scale from −100 to +100.
+ *
+ * Each question the voter answered gives an agreement from +1 (same answer)
+ * through 0 (two steps apart) to −1 (opposite ends of the scale), times the
+ * voter's weight factor. A question the candidate skipped gives 0, "no
+ * information", but still counts toward the total, so a few agreeing answers
+ * can't reach +100 (#3) and an unanswered question pulls the score toward 0
+ * rather than counting as full disagreement (#259).
  *
  * @param answers          { [questionId]: voter value 0-4 }
  * @param weights          { [questionId]: weight 0-3 }, missing → DEFAULT_WEIGHT
  * @param questionIds      the voter's questions to score on
  * @param candidateAnswers { [questionId]: { value } }
- * @returns { match: 0-100, answeredCount: questions both answered }
+ * @returns { match: −100…100, answeredCount: questions both answered }
  */
 function scoreCandidate(answers, weights, questionIds, candidateAnswers) {
   let totalWeight = 0;
@@ -33,20 +37,29 @@ function scoreCandidate(answers, weights, questionIds, candidateAnswers) {
     if (!candidateAnswers[qId]) continue;
 
     const diff = Math.abs(voterValue - candidateAnswers[qId].value);
-    const similarity = 1 - diff / 4;
+    const agreement = 1 - diff / 2;
 
-    weightedScore += similarity * w;
+    weightedScore += agreement * w;
     answeredCount++;
   }
 
-  const match = totalWeight > 0 ? Math.round((weightedScore / totalWeight) * 100) : 0;
+  // Multiply before dividing: weightedScore is a multiple of 0.5, so
+  // weightedScore * 100 is an exact integer and an exact half stays exact
+  // ((11.5 / 20) * 100 would be 57.49999999999999).
+  const match = totalWeight > 0 ? roundSymmetric((weightedScore * 100) / totalWeight) : 0;
   return { match, answeredCount };
+}
+
+// Rounds half away from zero, so mirror-image answers get mirror-image scores
+// (Math.round takes 12.5 to 13 but −12.5 to −12), and never returns −0.
+function roundSymmetric(x) {
+  return Math.sign(x) * Math.round(Math.abs(x)) + 0;
 }
 
 // Sort order for match results: best match first, then the candidate who
 // answered more of the voter's questions, then by name (and id, for namesakes)
 // so equal results always come out in the same order. Ranking uses the rounded
-// match the voter sees, so two candidates shown at the same percentage are
+// match the voter sees, so two candidates shown with the same score are
 // ordered by coverage rather than by a difference the voter can't see.
 function compareResults(a, b) {
   return b.match - a.match

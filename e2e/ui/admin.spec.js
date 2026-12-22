@@ -1,6 +1,6 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
-const { submitQuestionSet, ADMIN_SECRET } = require("../helpers");
+const { submitQuestionSet, ADMIN_SECRET, get, adminHeaders } = require("../helpers");
 
 test.describe("Admin UI", () => {
   test("login with wrong password shows error", async ({ page }) => {
@@ -35,7 +35,7 @@ test.describe("Admin UI", () => {
     const partyName = `UI Puolue ${Date.now()}`;
     await page.getByPlaceholder("Puolueen nimi").fill(partyName);
     await page.getByPlaceholder("Sihteerin sähköposti").fill("test@ui.fi");
-    await page.getByRole("button", { name: "Lisää" }).click();
+    await page.getByRole("button", { name: "Lisää", exact: true }).click();
 
     // Party should appear in the list
     await expect(page.getByText(partyName)).toBeVisible();
@@ -62,11 +62,21 @@ test.describe("Admin UI", () => {
     await titleEl.scrollIntoViewIfNeeded();
     await expect(titleEl).toBeVisible();
 
-    // The approve button is in the same card as the title
-    const card = titleEl.locator("xpath=ancestor::div[contains(@style,'border')]").first();
-    await card.getByRole("button", { name: "Hyväksy" }).click();
+    // Every question starts accepted, so finishing the review approves the
+    // whole set. Approved sets wait for publishing, hidden from voters.
+    const pendingCard = page.locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Odottaa hyväksyntää" }) })
+      .locator(":scope > div")
+      .filter({ hasText: `UI Pending ${ts}` });
+    await pendingCard.getByRole("button", { name: "Päätä arvostelu" }).click();
 
-    // Should show approved status
-    await expect(page.getByText("Hyväksytyt")).toBeVisible();
+    const stagedCard = page.locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Odottaa julkaisua" }) })
+      .locator(":scope > div")
+      .filter({ hasText: `UI Pending ${ts}` });
+    await expect(stagedCard).toBeVisible();
+    await expect(pendingCard).toHaveCount(0);
+    const { body: sets } = await get(request, "/admin/question-sets", adminHeaders());
+    expect(sets.find((s) => s.id === qs.id)).toMatchObject({ status: "approved", hidden: true });
   });
 });
